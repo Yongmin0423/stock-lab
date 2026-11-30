@@ -1,3 +1,10 @@
+### 2026-11-30
+
+- **Anthropic 브리핑 응답 잘림 거부와 출력 한도 상향** — `src/lib/ai/llm.ts`, `src/lib/ai/briefing.ts`, `tests/llm-anthropic.test.mjs`
+  - 원인/이유: 운영 cron 브리핑이 `ZodError`(`stock_sections`·`watch_items` Required)로 실패했다. `market_summary`만 있고 뒤 배열이 빠진 형태라 출력 한도(3000토큰)에서 tool 입력이 잘린 것으로 추정한다(운영 로그의 `stop_reason`은 미확인). OpenAI 경로는 `finish_reason=length`를 거부하지만 Anthropic 경로는 `stop_reason`을 보지 않아 잘린 입력이 그대로 Zod까지 갔다. AI 키를 Anthropic으로 바꾸면서 OpenAI 추론 모델용 최소 12000토큰 보정이 적용되지 않게 된 것도 원인으로 추정한다.
+  - 수정: `anthropicJson`이 `stop_reason === "max_tokens"`이면 모델·종료 사유·출력 토큰 수만 담은 오류로 거부한다. 결과 없음 오류에도 같은 정보를 붙였다. 브리핑 `maxTokens`를 3000 → 8000으로 올렸다. 다른 AI 기능의 한도는 유지했다.
+  - 검증: `tests/llm-anthropic.test.mjs` 추가(수정 전 코드에서 실패, 수정 후 통과). `llm-openai`·`briefing-prompt`·`briefing-comparison` 테스트, 변경 파일 린트, 타입 검사 통과. 실제 Anthropic 호출·운영 cron 재실행은 미확인. 수동 브리핑 라우트는 `maxDuration=120`이라 출력이 8000토큰에 가까워지면 시간 초과 가능성이 있다(미확인).
+
 ### 2026-11-28
 
 - **홈 대시보드 전용 로딩 스켈레톤** — `src/components/dashboard-loading.tsx`, `src/app/page.tsx`

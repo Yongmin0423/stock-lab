@@ -67,8 +67,11 @@ async function anthropicJson({ system, user, schemaName, schema, maxTokens = 200
     timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined,
   );
 
+  const details = `model=${model}, stop_reason=${msg.stop_reason ?? "unknown"}, output_tokens=${msg.usage?.output_tokens ?? "unknown"}`;
+  // 출력 한도에 걸리면 tool 입력이 중간에 끊긴 채 돌아온다 (예: 배열 필드 누락). 완성된 결과로 취급하지 않는다.
+  if (msg.stop_reason === "max_tokens") throw new Error(`Anthropic 출력 토큰 한도 초과 (${details})`);
   const toolUse = msg.content.find((c) => c.type === "tool_use");
-  if (!toolUse || toolUse.type !== "tool_use") throw new Error("AI 응답에 결과가 없습니다");
+  if (!toolUse || toolUse.type !== "tool_use") throw new Error(`AI 응답에 결과가 없습니다 (${details})`);
   return toolUse.input;
 }
 
