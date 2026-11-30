@@ -1,5 +1,10 @@
 ### 2026-11-30
 
+- **수동 브리핑 시간 한도 상향과 비JSON 오류 응답 처리** — `src/app/api/briefing/route.ts`, `src/components/briefing-generate.tsx`, `src/lib/api-response.ts`, `tests/api-response.test.mjs`
+  - 원인/이유: 아래 출력 한도 상향(3000 → 8000토큰)을 배포한 뒤 수동 브리핑 버튼이 `Unexpected token 'A', "An error o"... is not valid JSON`으로 실패했다. Vercel이 함수 시간 초과·강제 종료 때 돌려주는 텍스트 오류 페이지를 버튼이 `res.json()`으로 읽은 것이다. 수동 라우트 `maxDuration=120`에서 출력이 길어져 시간을 넘긴 것으로 추정한다(Vercel 로그 미확인). 직전 변경에서 이 위험을 적어 두기만 하고 막지 않은 판단이 부족했다.
+  - 수정: 수동 라우트 `maxDuration`을 cron과 같은 300으로 올렸다. 버튼은 `readApiJson`으로 응답을 읽어, JSON이 아니면 `서버 응답 오류 (HTTP 504, 서버 실행 시간 초과)`처럼 상태 코드를 보여 준다. 안내 문구를 "최대 5분"으로 고쳤다. 같은 `res.json()` 패턴을 쓰는 다른 버튼(분석·발굴·노트 등)은 이번에 바꾸지 않았다.
+  - 검증: `tests/api-response.test.mjs` 추가(Vercel 텍스트 오류·JSON 오류·정상 응답·라우트 한도), `llm-anthropic`·`llm-openai`·`briefing-prompt` 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 배포 후 실제 브리핑 생성 완료와 소요 시간은 미확인. 300초 안에도 끝나지 않으면 같은 오류가 HTTP 504 메시지로 보인다.
+
 - **Anthropic 브리핑 응답 잘림 거부와 출력 한도 상향** — `src/lib/ai/llm.ts`, `src/lib/ai/briefing.ts`, `tests/llm-anthropic.test.mjs`
   - 원인/이유: 운영 cron 브리핑이 `ZodError`(`stock_sections`·`watch_items` Required)로 실패했다. `market_summary`만 있고 뒤 배열이 빠진 형태라 출력 한도(3000토큰)에서 tool 입력이 잘린 것으로 추정한다(운영 로그의 `stop_reason`은 미확인). OpenAI 경로는 `finish_reason=length`를 거부하지만 Anthropic 경로는 `stop_reason`을 보지 않아 잘린 입력이 그대로 Zod까지 갔다. AI 키를 Anthropic으로 바꾸면서 OpenAI 추론 모델용 최소 12000토큰 보정이 적용되지 않게 된 것도 원인으로 추정한다.
   - 수정: `anthropicJson`이 `stop_reason === "max_tokens"`이면 모델·종료 사유·출력 토큰 수만 담은 오류로 거부한다. 결과 없음 오류에도 같은 정보를 붙였다. 브리핑 `maxTokens`를 3000 → 8000으로 올렸다. 다른 AI 기능의 한도는 유지했다.
