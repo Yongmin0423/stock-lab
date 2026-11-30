@@ -171,7 +171,7 @@ watch_items는 변동률·룰 통과 개수 순서가 아닌 판단의 중요도
     system,
     user,
     schemaName: "submit_briefing",
-    maxTokens: 3000,
+    maxTokens: 8000,
     schema: {
       type: "object",
       properties: {
