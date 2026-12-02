@@ -1,3 +1,10 @@
+### 2026-12-02
+
+- **폐기된 Claude 모델 교체: Sonnet 5.5 + 구조화 출력** — `src/lib/ai/llm.ts`, `src/lib/ai/{analyze,briefing,discover,news-eval,review}.ts`, `src/app/api/note-to-rule/route.ts`, `package.json`, `tests/llm-anthropic.test.mjs`
+  - 원인/이유: 운영 브리핑이 `404 not_found_error: model: claude-sonnet-4-5 was not found. It was retired on 2026-11-30`로 실패했다. `smart`·`briefing` 기본 모델이 폐기된 모델이라 분석·발굴·노트 검토도 같은 이유로 실패했을 것으로 추정한다(브리핑 외 기능은 운영 로그 미확인). 후속 모델인 Sonnet 5.5는 기존 방식인 강제 `tool_choice`(`type: "tool"`)를 400으로 거부한다.
+  - 수정: `smart`·`briefing` 기본 모델을 `claude-sonnet-5-5`로 바꾸고, JSON을 강제 도구 호출 대신 구조화 출력(`output_config.format`)으로 받는다. API로 보내는 스키마는 object마다 `additionalProperties: false`를 붙이고, 지원하지 않는 제약(`minimum`·`maximum`·`maxItems` 등)을 뺀다. 이 제약은 호출부 Zod 스키마가 그대로 검증한다. Sonnet 5.5는 생각 기능이 항상 켜져 있어서 생각 토큰까지 들어가도록 출력 한도를 최소 16000으로 잡았다. effort는 `smart`=low(60초 라우트), `briefing`=medium(300초 라우트)으로 정했다. 응답이 thinking 블록으로 시작해도 text 블록만 읽고, `max_tokens`나 `refusal`로 끝난 응답은 거부한다. 안전 분류기가 거절하면 서버가 대체 모델로 다시 실행하도록 `fallbacks: "default"`(beta `server-side-fallback-2026-07-01`)를 켰다. SDK는 API 버전이 바뀌는 1.0.0 직전인 0.137.0까지만 올렸다. 프롬프트의 "submit_X 도구로 제출하라"는 "지정된 JSON 형식으로 제출하라"로 바꿨다. `fast`(Haiku 4.5)는 모델을 유지하고, effort를 받지 않는 모델이라 effort 없이 구조화 출력만 쓴다. OpenAI 경로는 바꾸지 않았다.
+  - 검증: `tests/llm-anthropic.test.mjs`를 새 요청 형태 기준으로 다시 작성했다(기본 모델, 강제 tool_choice·thinking 미전송, 스키마 변환, effort·한도·폴백, 잘림·거절·비JSON·빈 응답 거부). 기존 단위 테스트 9개, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 실제 Anthropic API 호출, 브리핑·분석 품질 변화, 60초 라우트 응답 시간은 미확인.
+
 ### 2026-11-30
 
 - **수동 브리핑 시간 한도 상향과 비JSON 오류 응답 처리** — `src/app/api/briefing/route.ts`, `src/components/briefing-generate.tsx`, `src/lib/api-response.ts`, `tests/api-response.test.mjs`

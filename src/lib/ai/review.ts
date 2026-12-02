@@ -43,7 +43,7 @@ export async function runReview(note: NoteRow): Promise<ReviewResult> {
 
 ${note.content}
 
-위 노트를 검토해 submit_review 도구로 제출하라.`;
+위 노트를 검토해 지정된 JSON 형식으로 제출하라.`;
 
   const result = await llmJson({
     system,
