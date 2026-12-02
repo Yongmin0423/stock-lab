@@ -10,6 +10,7 @@ import { getDashboardExtras, getWatchlistWithQuotes } from "@/lib/db/queries/sto
 import { answerSimpleMarketQuestion, marketQuestionContext } from "@/lib/market-question";
 import { evaluateRules, ruleMetrics } from "@/lib/rules";
 import { explainVerdictQuestion } from "@/lib/verdict-explanation";
+import { selectNotesForAI } from "@/lib/notes-for-ai";
 
 export const maxDuration = 110;
 
@@ -128,17 +129,16 @@ export async function POST(req: Request) {
           : null,
       };
     });
+    // 원칙 노트 → 관심 종목 관련 노트 → 최근 노트 순, 분량 예산 안에서 선택
+    const updatedAtById = new Map(notes.map((note) => [note.id, note.updatedAt]));
     const noteContext = context.notes
-      ? notes
-      .toSorted((a, b) => Number(b.relatedSymbols.some((symbol) => symbols.includes(symbol))) - Number(a.relatedSymbols.some((symbol) => symbols.includes(symbol))))
-      .slice(0, 4)
-      .map((note) => ({
+      ? selectNotesForAI(notes, { symbols, charBudget: 2_000, perNoteChars: 250 }).notes.map((note) => ({
         id: note.id,
         title: note.title,
         tags: note.tags,
         relatedSymbols: note.relatedSymbols,
-        content: note.content.slice(0, 250),
-        updatedAt: note.updatedAt,
+        content: note.content,
+        updatedAt: updatedAtById.get(note.id),
       }))
       : [];
     timing("컨텍스트 준비");

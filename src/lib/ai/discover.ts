@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { llmJson } from "./llm";
-import type { NoteRow } from "@/lib/db/queries/notes";
+import { formatNotesForPrompt, type NoteForAI } from "@/lib/notes-for-ai";
 import type { RuleResult } from "@/lib/rules";
 
 export const DiscoverSchema = z.object({
@@ -37,7 +37,7 @@ export function mockDiscover(candidates: DiscoverCandidate[]): DiscoverResult {
 }
 
 /** 2단계: 룰 통과 후보들을 내 노트(원칙) 기준으로 적합도 평가 */
-export async function runDiscover(candidates: DiscoverCandidate[], notes: NoteRow[]): Promise<DiscoverResult> {
+export async function runDiscover(candidates: DiscoverCandidate[], notes: NoteForAI[]): Promise<DiscoverResult> {
   const system = `너는 나의 투자 원칙에 맞는 종목을 발굴하는 리서치 파트너다.
 아래 후보들은 이미 정량 스크리닝 룰을 통과했다. 이제 "나의 투자 원칙"(노트) 관점에서 적합도를 평가하라.
 
@@ -49,7 +49,7 @@ export async function runDiscover(candidates: DiscoverCandidate[], notes: NoteRo
 - 제공된 수치만 사용하라. 한국어.
 
 ## 나의 투자 원칙
-${notes.length ? notes.map((n) => `[note-${n.id}] ${n.title}\n${n.content.slice(0, 300)}`).join("\n\n") : "(노트 없음 — 룰 평가만으로 판단)"}`;
+${notes.length ? formatNotesForPrompt(notes) : "(노트 없음 — 룰 평가만으로 판단)"}`;
 
   const user = `## 정량 스크리닝 통과 후보
 ${candidates

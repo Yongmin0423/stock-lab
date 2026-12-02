@@ -39,7 +39,7 @@ export function NoteEditor({ note }: { note?: NoteRow }) {
       <input
         name="tags"
         defaultValue={note?.tags.join(", ")}
-        placeholder="태그, 쉼표 구분 (예: 가치투자, 안전마진)"
+        placeholder="태그, 쉼표 구분 (예: 원칙, 가치투자) — '원칙' 태그는 모든 AI 분석에 항상 포함"
         className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--accent)]"
       />
 

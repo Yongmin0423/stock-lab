@@ -4,11 +4,12 @@ import { eq } from "drizzle-orm";
 import { hasAiKey, mockAnalysis, runAnalysis, type AnalysisContext } from "@/lib/ai/analyze";
 import { getFundamentalsCached, getNewsCached, getQuoteCached } from "@/lib/cache";
 import { getDb } from "@/lib/db";
-import { findRelevantNotes } from "@/lib/db/queries/notes";
+import { listNotes } from "@/lib/db/queries/notes";
 import { listEnabledRules } from "@/lib/db/queries/rules";
 import { insertAnalysis } from "@/lib/db/queries/analyses";
 import { stocks } from "@/lib/db/schema";
 import { evaluateRules, ruleMetrics } from "@/lib/rules";
+import { selectNotesForAI } from "@/lib/notes-for-ai";
 
 export const maxDuration = 60; // Vercel 배포 시 AI 응답 대기 여유
 
@@ -27,7 +28,8 @@ export async function POST(req: Request) {
     const quote = await getQuoteCached(symbol, stock.name);
     const fund = await getFundamentalsCached(symbol);
     const newsRows = await getNewsCached(symbol, stock.name);
-    const notes = await findRelevantNotes(symbol, 5);
+    // 원칙 노트 → 이 종목 관련 노트 → 최근 노트 순, 분량 예산 안에서 선택
+    const noteSelection = selectNotesForAI(await listNotes(), { symbols: [symbol], charBudget: 6_000, perNoteChars: 1_500 });
 
     const enabledRules = await listEnabledRules();
     const ruleResults = evaluateRules(ruleMetrics(fund), enabledRules);
@@ -50,17 +52,20 @@ export async function POST(req: Request) {
         : null,
       ruleResults,
       newsHeadlines: newsRows.slice(0, 8).map((n) => ({ headline: n.headline, source: n.source })),
-      notes,
+      notes: noteSelection.notes,
     };
 
     // 키 없으면 모의 분석 (DB 저장 안 함 — 이력 오염 방지)
     if (!hasAiKey()) {
-      return NextResponse.json({ result: mockAnalysis(ctx), isMock: true, createdAt: new Date() });
+      return NextResponse.json({ result: mockAnalysis(ctx), isMock: true, createdAt: new Date(), noteContext: { used: noteSelection.notes.length, omitted: noteSelection.omittedCount, unverifiedCitations: 0 } });
     }
 
-    const result = await runAnalysis(ctx);
+    const { result, unverifiedCitations } = await runAnalysis(ctx);
     const saved = await insertAnalysis(symbol, result, quote?.price ?? null);
-    return NextResponse.json({ result, isMock: false, createdAt: saved.createdAt, id: saved.id });
+    return NextResponse.json({
+      result, isMock: false, createdAt: saved.createdAt, id: saved.id,
+      noteContext: { used: noteSelection.notes.length, omitted: noteSelection.omittedCount, unverifiedCitations },
+    });
   } catch (e) {
     console.error("analyze 실패:", e);
     return NextResponse.json({ error: e instanceof Error ? e.message : "분석 실패" }, { status: 500 });

@@ -166,8 +166,9 @@ export async function getNewsCached(symbol: string, name: string, evaluate = fal
 
       const { evaluateNewsBatch } = await import("./ai/news-eval");
       const { listNotes } = await import("./db/queries/notes");
-      const digest = (await listNotes())
-        .slice(0, 10)
+      const { selectNotesForAI } = await import("./notes-for-ai");
+      // 원칙 노트 → 이 종목 관련 노트 → 최근 노트 순으로 태그·제목만 전달
+      const digest = selectNotesForAI(await listNotes(), { symbols: [symbol], charBudget: 600, perNoteChars: 0 }).notes
         .map((n) => `[${n.tags.join(",")}] ${n.title}`)
         .join(" / ");
       const evals = await evaluateNewsBatch(unevaluated, name, digest);
