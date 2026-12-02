@@ -1,5 +1,15 @@
 ### 2026-12-02
 
+- **구조화 출력 스키마에서 범위 제약 보존 (발굴 fit_score 초과 오류)** — `src/lib/ai/llm.ts`, `tests/llm-anthropic.test.mjs`
+  - 원인/이유: 크론 발굴이 `ZodError: picks[0..4].fit_score Number must be less than or equal to 5`로 실패했다(Sentry, `cron-discovery`). 아래 Sonnet 5.5 전환에서 지원하지 않는 `minimum`·`maximum`을 스키마에서 지우기만 했는데, 발굴 프롬프트에는 1~5 범위가 적혀 있지 않아 모델이 범위를 모른 채 점수를 냈다. 직전 변경의 판단 오류다. 브리핑은 정상 저장됐고, 발굴은 Zod 검증에 걸려 저장되지 않았다. 같은 구조인 분석 `confidence`(1~5)와 뉴스 평가 `importance`(1~3)도 같은 위험이 있었다(운영 오류는 미확인).
+  - 수정: `toStructuredOutputSchema`가 좁은 정수 범위(폭 20 미만, `exclusive*`·`multipleOf` 없음)를 `enum`(예: `[1,2,3,4,5]`)으로 바꿔 보낸다. enum으로 바꿀 수 없는 제약(넓은 범위, 실수, 문자열 길이, 배열 개수 등)은 지우되 `description`에 "제약: 0 이상 100 이하"처럼 글로 남긴다. 호출부 Zod 검증은 그대로 둔다.
+  - 검증: `tests/llm-anthropic.test.mjs`에 회귀 검사(1~5 → enum, `maxItems`·넓은 범위·`maxLength` → description)를 추가해 통과. 기존 단위 테스트, 변경 파일 린트, 타입 검사 통과. 빌드 산출물이 필요한 `operator-routes`·`seo-routes`는 이 작업 폴더에서 돌리지 못했다(변경 코드와 무관). 실제 API가 integer enum을 받는지와 운영 발굴 재실행 결과는 미확인.
+
+- **AI 공급자 전환 이슈 기록 문서 추가** — `docs/AI_공급자_전환_이슈.md`
+  - 원인/이유: OpenAI → Claude 전환 뒤 브리핑·발굴 오류 4건(응답 잘림, 시간 초과 비JSON, 모델 폐기, 범위 제약 손실)이 연달아 났고, 그중 2건은 직전 수정의 회귀였다. CHANGELOG에 흩어진 내용을 한곳에 모았다.
+  - 수정: 건별 증상·원인·수정·테스트·미확인 항목, 다음 전환 때 쓸 점검 목록을 정리했다.
+  - 검증: 문서만 추가. 내용은 CHANGELOG 항목과 대조했다.
+
 - **폐기된 Claude 모델 교체: Sonnet 5.5 + 구조화 출력** — `src/lib/ai/llm.ts`, `src/lib/ai/{analyze,briefing,discover,news-eval,review}.ts`, `src/app/api/note-to-rule/route.ts`, `package.json`, `tests/llm-anthropic.test.mjs`
   - 원인/이유: 운영 브리핑이 `404 not_found_error: model: claude-sonnet-4-5 was not found. It was retired on 2026-11-30`로 실패했다. `smart`·`briefing` 기본 모델이 폐기된 모델이라 분석·발굴·노트 검토도 같은 이유로 실패했을 것으로 추정한다(브리핑 외 기능은 운영 로그 미확인). 후속 모델인 Sonnet 5.5는 기존 방식인 강제 `tool_choice`(`type: "tool"`)를 400으로 거부한다.
   - 수정: `smart`·`briefing` 기본 모델을 `claude-sonnet-5-5`로 바꾸고, JSON을 강제 도구 호출 대신 구조화 출력(`output_config.format`)으로 받는다. API로 보내는 스키마는 object마다 `additionalProperties: false`를 붙이고, 지원하지 않는 제약(`minimum`·`maximum`·`maxItems` 등)을 뺀다. 이 제약은 호출부 Zod 스키마가 그대로 검증한다. Sonnet 5.5는 생각 기능이 항상 켜져 있어서 생각 토큰까지 들어가도록 출력 한도를 최소 16000으로 잡았다. effort는 `smart`=low(60초 라우트), `briefing`=medium(300초 라우트)으로 정했다. 응답이 thinking 블록으로 시작해도 text 블록만 읽고, `max_tokens`나 `refusal`로 끝난 응답은 거부한다. 안전 분류기가 거절하면 서버가 대체 모델로 다시 실행하도록 `fallbacks: "default"`(beta `server-side-fallback-2026-07-01`)를 켰다. SDK는 API 버전이 바뀌는 1.0.0 직전인 0.137.0까지만 올렸다. 프롬프트의 "submit_X 도구로 제출하라"는 "지정된 JSON 형식으로 제출하라"로 바꿨다. `fast`(Haiku 4.5)는 모델을 유지하고, effort를 받지 않는 모델이라 effort 없이 구조화 출력만 쓴다. OpenAI 경로는 바꾸지 않았다.
