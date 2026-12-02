@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { llmJson } from "./llm";
-import type { NoteRow } from "@/lib/db/queries/notes";
+import { formatNotesForPrompt, verifyNoteCitations, type NoteForAI } from "@/lib/notes-for-ai";
 import type { RuleResult } from "@/lib/rules";
 
 export { hasAiKey, aiProvider } from "./llm";
@@ -21,7 +21,7 @@ export interface AnalysisContext {
   fundamentals: Record<string, number | null | Date | string> | null;
   ruleResults: RuleResult[];
   newsHeadlines: Array<{ headline: string; source: string | null }>;
-  notes: NoteRow[];
+  notes: NoteForAI[];
 }
 
 /** 키가 없을 때: 룰 평가 기반 모의 분석 (DB 저장 안 함, UI 흐름 테스트용) */
@@ -47,16 +47,17 @@ export function mockAnalysis(ctx: AnalysisContext): AnalysisResult {
   };
 }
 
-export async function runAnalysis(ctx: AnalysisContext): Promise<AnalysisResult> {
+/** AI 분석 실행. 넘기지 않은 노트 인용은 걸러내고 그 개수를 함께 돌려준다. */
+export async function runAnalysis(ctx: AnalysisContext): Promise<{ result: AnalysisResult; unverifiedCitations: number }> {
   const notesBlock = ctx.notes.length
-    ? ctx.notes.map((n) => `[note-${n.id}] ${n.title}\n${n.content}`).join("\n\n")
+    ? formatNotesForPrompt(ctx.notes)
     : "(등록된 원칙 없음 — 일반적 기준으로 분석하되 reasons에 그 사실을 명시하라)";
 
   const system = `너는 나의 투자 스터디 파트너다. 아래 "나의 투자 원칙"을 최우선 판단 기준으로 삼아라.
 원칙과 데이터가 충돌하면 명시적으로 지적하라.
 나의 원칙이 검증된 투자 지식과 상충하거나 오해·과잉일반화로 보이면,
 verdict은 원칙대로 내리되 challenges에 근거와 함께 이의를 제기하라. 문제가 없으면 challenges는 빈 배열.
-제공된 데이터에 없는 수치를 만들어내지 마라. 노트 인용 시 반드시 [note-ID] 형식을 지켜라.
+제공된 데이터에 없는 수치를 만들어내지 마라. 노트 인용 시 반드시 [note-ID] 형식을 지키고, 아래에 제공된 노트만 인용하라.
 이것은 확정적 투자 조언이 아닌 학습용 분석이다. 한국어로 답하라.
 
 ## 나의 투자 원칙
@@ -99,5 +100,6 @@ ${ctx.newsHeadlines.map((n) => `- ${n.headline} (${n.source ?? ""})`).join("\n")
     },
   });
 
-  return AnalysisSchema.parse(result);
+  const verified = verifyNoteCitations(AnalysisSchema.parse(result), ctx.notes.map((n) => n.id));
+  return { result: verified.result, unverifiedCitations: verified.unverifiedCount };
 }

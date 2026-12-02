@@ -1,6 +1,7 @@
 import { hasAiKey } from "@/lib/ai/analyze";
 import { mockDiscover, runDiscover, type DiscoverCandidate } from "@/lib/ai/discover";
 import { listNotes } from "@/lib/db/queries/notes";
+import { selectNotesForAI } from "@/lib/notes-for-ai";
 import { listEnabledRules } from "@/lib/db/queries/rules";
 import { listScreeningFundamentals } from "@/lib/db/queries/screening";
 import { getWatchlist } from "@/lib/db/queries/stocks";
@@ -71,8 +72,8 @@ export async function generateDiscovery(): Promise<DiscoveryOutput> {
     };
   }
 
-  const notes = await listNotes();
-  const result = hasAiKey() ? await runDiscover(top, notes.slice(0, 8)) : mockDiscover(top);
+  const notes = selectNotesForAI(await listNotes(), { charBudget: 4_000, perNoteChars: 400 }).notes;
+  const result = hasAiKey() ? await runDiscover(top, notes) : mockDiscover(top);
   const candidatesBySymbol = new Map(top.flatMap((c) => [[c.symbol, c], [c.symbol.split(":")[1], c]]));
   const picks = result.picks
     .sort((a, b) => b.fit_score - a.fit_score)

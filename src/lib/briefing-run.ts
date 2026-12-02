@@ -11,6 +11,7 @@ import { evaluateRules, ruleMetrics } from "@/lib/rules";
 import { createBriefingSnapshot, readBriefingSnapshots } from "@/lib/briefing-snapshot";
 import { compareBriefingSnapshots } from "@/lib/research/briefing-comparison";
 import { compareBriefingOnWorker } from "@/lib/research/client";
+import { selectNotesForAI } from "@/lib/notes-for-ai";
 
 /** 브리핑 생성 전체 파이프라인 — 수동 버튼(/api/briefing)과 cron(/api/cron/briefing)이 공용 */
 export async function generateBriefing(slot: "morning" | "evening"): Promise<{ row: BriefingRow; isMock: boolean }> {
@@ -77,9 +78,9 @@ export async function generateBriefing(slot: "morning" | "evening"): Promise<{ r
     });
   }
 
-  const noteDigest = notes
-    .slice(0, 5)
-    .map((n) => `- [note-${n.id}] [${n.tags.join(",")}] ${n.title}: ${n.content.slice(0, 250)}`)
+  // 원칙 노트 → 최근 노트 순, 분량 예산 안에서 선택 (종목별 관련 노트는 relatedNotes로 따로 전달)
+  const noteDigest = selectNotesForAI(notes, { charBudget: 3_000, perNoteChars: 400 }).notes
+    .map((n) => `- [note-${n.id}] [${n.tags.join(",")}] ${n.title}: ${n.content}${n.truncated ? " …" : ""}`)
     .join("\n");
 
   const capturedAt = new Date().toISOString();

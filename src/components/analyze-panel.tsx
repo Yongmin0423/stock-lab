@@ -9,6 +9,8 @@ type Display = {
   result: AnalysisResult;
   isMock: boolean;
   createdAt: string | Date;
+  /** 이번 분석에 넘긴 노트 수, 분량 제한으로 빠진 노트 수, 걸러낸 인용 수 (새로 실행한 분석에만 있음) */
+  noteContext?: { used: number; omitted: number; unverifiedCitations: number };
 };
 
 const VERDICT_STYLE: Record<string, string> = {
@@ -106,6 +108,16 @@ export function AnalyzePanel({ symbol, initial, canManage = false }: { symbol: s
               </span>
             )}
           </div>
+
+          {display?.noteContext && (
+            <p className="mt-2 text-xs text-[var(--text-faint)]">
+              투자 노트 {display.noteContext.used}개 반영
+              {display.noteContext.omitted > 0 && ` · 분량 제한으로 ${display.noteContext.omitted}개 제외 ('원칙' 태그 노트가 먼저 포함돼요)`}
+              {display.noteContext.unverifiedCitations > 0 && (
+                <span className="text-[var(--gold)]"> · 제공하지 않은 노트 인용 {display.noteContext.unverifiedCitations}개를 걸러냈어요</span>
+              )}
+            </p>
+          )}
 
           <ul className="mt-4 space-y-1.5">
             {r.reasons.map((reason, i) => (

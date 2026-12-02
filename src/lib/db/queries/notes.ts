@@ -57,9 +57,8 @@ export async function removeNote(id: number) {
 }
 
 /**
- * AI 분석용 관련 노트 선별 (M7):
- * 관련 종목 일치 > 최신순. 최대 limit개.
- * Phase 2에서 임베딩 검색으로 교체 예정 (기획서 §5.2)
+ * 종목 상세 화면의 "관련 노트" 표시용: 관련 종목 일치 > 최신순, 최대 limit개.
+ * AI에 넘길 노트는 `selectNotesForAI`(src/lib/notes-for-ai.ts)에서 고른다.
  */
 export async function findRelevantNotes(symbol: string, limit = 5): Promise<NoteRow[]> {
   const db = getDb();
