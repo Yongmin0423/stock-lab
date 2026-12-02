@@ -20,7 +20,7 @@
     "test:briefing": "node tests/briefing-comparison.test.mjs && node tests/briefing-prompt.test.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.57.0",
+    "@anthropic-ai/sdk": "^0.137.0",
     "@sentry/nextjs": "^11.8.0",
     "drizzle-orm": "^0.44.0",
     "lightweight-charts": "^4.2.0",

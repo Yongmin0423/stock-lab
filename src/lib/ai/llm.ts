@@ -3,7 +3,7 @@
  * 둘 다 있으면 AI_PROVIDER(anthropic|openai)로 선택 (기본: anthropic).
  *
  * 모든 AI 기능(분석·검토·브리핑·발굴·노트→룰·뉴스평가)이 이 파일의 llmJson()을 통과한다.
- * - Anthropic: tool use 강제로 JSON 보장
+ * - Anthropic: 구조화 출력(output_config.format)으로 JSON 보장. 강제 tool_choice는 Sonnet 5.5에서 400이라 쓰지 않는다
  * - OpenAI: response_format json_object + 스키마 프롬프트 주입 (결과는 호출부의 zod가 검증)
  */
 
@@ -38,41 +38,100 @@ export async function llmJson(opts: LlmJsonOptions): Promise<unknown> {
   return provider === "anthropic" ? anthropicJson(opts) : openaiJson(opts);
 }
 
-async function anthropicJson({ system, user, schemaName, schema, maxTokens = 2000, tier = "smart", timeoutMs }: LlmJsonOptions) {
+// claude-sonnet-4-5는 2026-11-30 폐기되어 404를 반환한다. 폐기된 모델을 기본값으로 두지 않는다.
+export const ANTHROPIC_DEFAULT_MODELS = {
+  smart: "claude-sonnet-5-5",
+  briefing: "claude-sonnet-5-5",
+  fast: "claude-haiku-4-5-20251001",
+} as const;
+
+// Sonnet 5.5는 생각(adaptive thinking)이 항상 켜져 있고 effort로 깊이를 조절한다.
+// smart는 60초 제한 라우트(분석·노트)에서 쓰이므로 low, briefing은 300초 라우트라 medium.
+const ANTHROPIC_EFFORT: Record<LlmTier, "low" | "medium" | "high" | null> = {
+  smart: "low",
+  briefing: "medium",
+  fast: null,
+};
+
+/** effort 파라미터를 받지 않는 모델 (Haiku 4.5는 effort를 보내면 400) */
+function supportsEffort(model: string): boolean {
+  return !model.startsWith("claude-haiku-4-5");
+}
+
+/** 서버 측 거절 폴백(beta)을 지원하는 모델 */
+function supportsServerFallback(model: string): boolean {
+  return /^claude-(sonnet-5-5|opus-5-5|opus-5|fable-5-[12])$/.test(model);
+}
+
+const UNSUPPORTED_SCHEMA_KEYS = new Set(["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems"]);
+
+/**
+ * 구조화 출력(output_config.format)용 JSON 스키마로 변환한다.
+ * - 모든 object에 additionalProperties: false (필수)
+ * - 지원하지 않는 수치·길이·배열 제약은 제거한다. 이 제약들은 호출부의 Zod 스키마가 다시 검증한다.
+ */
+export function toStructuredOutputSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(toStructuredOutputSchema);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
+    out[key] = key === "properties" && value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).map(([name, child]) => [name, toStructuredOutputSchema(child)]))
+      : toStructuredOutputSchema(value);
+  }
+  if (out.type === "object") out.additionalProperties = false;
+  return out;
+}
+
+async function anthropicJson({ system, user, schema, maxTokens = 2000, tier = "smart", timeoutMs }: LlmJsonOptions) {
   const Anthropic = (await import("@anthropic-ai/sdk")).default;
   const client = new Anthropic();
   const model =
     tier === "fast"
-      ? (process.env.ANTHROPIC_MODEL_FAST ?? "claude-haiku-4-5-20251001")
+      ? (process.env.ANTHROPIC_MODEL_FAST ?? ANTHROPIC_DEFAULT_MODELS.fast)
       : tier === "briefing"
-        ? (process.env.ANTHROPIC_MODEL_BRIEFING ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-5")
-        : (process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-5");
+        ? (process.env.ANTHROPIC_MODEL_BRIEFING ?? process.env.ANTHROPIC_MODEL ?? ANTHROPIC_DEFAULT_MODELS.briefing)
+        : (process.env.ANTHROPIC_MODEL ?? ANTHROPIC_DEFAULT_MODELS.smart);
 
-  const msg = await client.messages.create(
+  const effort = supportsEffort(model) ? ANTHROPIC_EFFORT[tier] : null;
+  // 생각 토큰도 max_tokens에 포함되므로 본문을 쓸 여유를 남긴다 (비스트리밍 권장 상한 16000).
+  const maxOutput = effort ? Math.max(maxTokens, 16000) : maxTokens;
+  const fallback = supportsServerFallback(model);
+
+  // 강제 tool_choice는 Sonnet 5.5에서 400이므로, JSON은 구조화 출력으로 받는다.
+  const msg = await client.beta.messages.create(
     {
       model,
-      max_tokens: maxTokens,
+      max_tokens: maxOutput,
       system,
       messages: [{ role: "user", content: user }],
-      tools: [
-        {
-          name: schemaName,
-          description: `${schemaName} 결과 제출`,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          input_schema: schema as any,
-        },
-      ],
-      tool_choice: { type: "tool", name: schemaName },
+      output_config: {
+        format: { type: "json_schema", schema: toStructuredOutputSchema(schema) as Record<string, unknown> },
+        ...(effort ? { effort } : {}),
+      },
+      // 안전 분류기가 거절하면 같은 요청을 서버가 대체 모델로 다시 실행한다 (거절 사유별 자동 라우팅).
+      ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
     },
     timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined,
   );
 
-  const details = `model=${model}, stop_reason=${msg.stop_reason ?? "unknown"}, output_tokens=${msg.usage?.output_tokens ?? "unknown"}`;
-  // 출력 한도에 걸리면 tool 입력이 중간에 끊긴 채 돌아온다 (예: 배열 필드 누락). 완성된 결과로 취급하지 않는다.
+  const details = `model=${msg.model ?? model}, stop_reason=${msg.stop_reason ?? "unknown"}, output_tokens=${msg.usage?.output_tokens ?? "unknown"}`;
+  // 출력 한도에 걸리면 JSON이 중간에 끊긴다. 완성된 결과로 취급하지 않는다.
   if (msg.stop_reason === "max_tokens") throw new Error(`Anthropic 출력 토큰 한도 초과 (${details})`);
-  const toolUse = msg.content.find((c) => c.type === "tool_use");
-  if (!toolUse || toolUse.type !== "tool_use") throw new Error(`AI 응답에 결과가 없습니다 (${details})`);
-  return toolUse.input;
+  if (msg.stop_reason === "refusal") {
+    throw new Error(`Anthropic 응답 거절 (${details}, category=${msg.stop_details?.category ?? "unknown"})`);
+  }
+  // 응답은 thinking 블록으로 시작할 수 있으므로 type으로 text 블록을 찾는다.
+  const text = msg.content
+    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+    .join("");
+  if (!text.trim()) throw new Error(`AI 응답에 결과가 없습니다 (${details})`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`AI 응답 JSON 파싱 실패 (${details})`);
+  }
 }
 
 async function openaiJson({ system, user, schemaName, schema, maxTokens = 2000, tier = "smart", timeoutMs }: LlmJsonOptions) {

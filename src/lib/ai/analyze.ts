@@ -74,7 +74,7 @@ ${JSON.stringify(ctx.ruleResults, null, 0)}
 ## 최근 뉴스 헤드라인
 ${ctx.newsHeadlines.map((n) => `- ${n.headline} (${n.source ?? ""})`).join("\n") || "(없음)"}
 
-위 데이터를 나의 원칙으로 평가해 submit_analysis 도구로 제출하라.`;
+위 데이터를 나의 원칙으로 평가해 지정된 JSON 형식으로 제출하라.`;
 
   const result = await llmJson({
     system,

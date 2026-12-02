@@ -35,7 +35,7 @@ ${principlesDigest || "(없음)"}`;
 
   const result = await llmJson({
     system,
-    user: `${items.map((n) => `[id:${n.id}] ${n.headline}`).join("\n")}\n\n각 헤드라인을 평가해 submit_evaluations로 제출하라.`,
+    user: `${items.map((n) => `[id:${n.id}] ${n.headline}`).join("\n")}\n\n각 헤드라인을 평가해 지정된 JSON 형식으로 제출하라.`,
     schemaName: "submit_evaluations",
     maxTokens: 2000,
     tier: "fast", // Haiku / gpt-4o-mini

@@ -52,7 +52,7 @@ export async function POST(req: Request) {
 사용 가능한 지표: ${Object.entries(METRIC_LABELS).map(([k, v]) => `${k}(${v})`).join(", ")}.
 노트가 정량화 불가능한 내용이면 possible=false.
 정성적 원칙 중 룰에 못 담은 부분은 note에 명시하라. 보수적으로 변환하라. 한국어.`,
-      user: `## 노트\n제목: ${note.title}\n\n${note.content}\n\n이 노트를 룰로 변환해 submit_rule로 제출하라.`,
+      user: `## 노트\n제목: ${note.title}\n\n${note.content}\n\n이 노트를 룰로 변환해 지정된 JSON 형식으로 제출하라.`,
       schemaName: "submit_rule",
       maxTokens: 1000,
       schema: {

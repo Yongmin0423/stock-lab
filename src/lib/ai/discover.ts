@@ -62,7 +62,7 @@ ${candidates
   )
   .join("\n")}
 
-내 원칙 기준으로 적합도를 평가해 submit_picks 도구로 제출하라.`;
+내 원칙 기준으로 적합도를 평가해 지정된 JSON 형식으로 제출하라.`;
 
   const result = await llmJson({
     system,
