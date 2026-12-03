@@ -4,6 +4,15 @@
   - 원인/이유: Sentry에 `Failed query: select count(*)::int from "stocks_master" where "stocks_master"."market" = $1` / `canceling statement due to statement timeout`(`StocksContent` → `listMaster` → `seedUsIfEmpty`)가 기록됐다. 1회성 시드 확인이 `"use cache"` 밖에서 /stocks 요청마다 실행되고, `market` 컬럼에 인덱스가 없어 전체 스캔 `count(*)`였다. 수천 행 수준의 스캔이 timeout까지 간 직접 원인은 DB 부하(동시 cron 등)로 추정한다(DB 지표 미확인). 같은 스택의 다른 이벤트도 같은 건으로 추정한다. 이 프로젝트 폴더에서 4일째 떠 있는 로컬 `next-server`(포트 3220)도 `.env.local`로 운영 DB·Sentry에 연결되므로, 이벤트가 Vercel과 로컬 중 어디서 났는지는 미확인.
   - 수정: 시드 확인을 함수 인스턴스당 한 번만 하고(동시 요청도 1회, 실패는 기억하지 않음), 확인 방법을 `count(*)` 대신 첫 시드 종목의 기본키 조회(`limit 1`)로 바꿨다. 확인용 종목이 없으면 기존처럼 `onConflictDoNothing`으로 시드를 넣는다. 스크리닝 갱신(`listScreeningRefreshTargets`)도 같은 함수를 쓰므로 같이 적용된다. 목록 조회·개수 조회(캐시 안)와 인덱스는 바꾸지 않았다.
   - 검증: `tests/seed-once.test.mjs` 추가(동시 요청 확인 1회, 이후 DB 미접근, 비어 있을 때 1회 시드, timeout 실패 후 재시도, 시드 확인이 기본키 조회인지). 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 운영 /stocks 응답과 Sentry 재발 여부는 배포 후 확인 필요(미확인).
+- **구조화 출력 스키마에서 범위 제약 보존 (발굴 fit_score 초과 오류)** — `src/lib/ai/llm.ts`, `tests/llm-anthropic.test.mjs`
+  - 원인/이유: 크론 발굴이 `ZodError: picks[0..4].fit_score Number must be less than or equal to 5`로 실패했다(Sentry, `cron-discovery`). 아래 Sonnet 5.5 전환에서 지원하지 않는 `minimum`·`maximum`을 스키마에서 지우기만 했는데, 발굴 프롬프트에는 1~5 범위가 적혀 있지 않아 모델이 범위를 모른 채 점수를 냈다. 직전 변경의 판단 오류다. 브리핑은 정상 저장됐고, 발굴은 Zod 검증에 걸려 저장되지 않았다. 같은 구조인 분석 `confidence`(1~5)와 뉴스 평가 `importance`(1~3)도 같은 위험이 있었다(운영 오류는 미확인).
+  - 수정: `toStructuredOutputSchema`가 좁은 정수 범위(폭 20 미만, `exclusive*`·`multipleOf` 없음)를 `enum`(예: `[1,2,3,4,5]`)으로 바꿔 보낸다. enum으로 바꿀 수 없는 제약(넓은 범위, 실수, 문자열 길이, 배열 개수 등)은 지우되 `description`에 "제약: 0 이상 100 이하"처럼 글로 남긴다. 호출부 Zod 검증은 그대로 둔다.
+  - 검증: `tests/llm-anthropic.test.mjs`에 회귀 검사(1~5 → enum, `maxItems`·넓은 범위·`maxLength` → description)를 추가해 통과. 기존 단위 테스트, 변경 파일 린트, 타입 검사 통과. 빌드 산출물이 필요한 `operator-routes`·`seo-routes`는 이 작업 폴더에서 돌리지 못했다(변경 코드와 무관). 실제 API가 integer enum을 받는지와 운영 발굴 재실행 결과는 미확인.
+
+- **AI 공급자 전환 이슈 기록 문서 추가** — `docs/AI_공급자_전환_이슈.md`
+  - 원인/이유: OpenAI → Claude 전환 뒤 브리핑·발굴 오류 4건(응답 잘림, 시간 초과 비JSON, 모델 폐기, 범위 제약 손실)이 연달아 났고, 그중 2건은 직전 수정의 회귀였다. CHANGELOG에 흩어진 내용을 한곳에 모았다.
+  - 수정: 건별 증상·원인·수정·테스트·미확인 항목, 다음 전환 때 쓸 점검 목록을 정리했다.
+  - 검증: 문서만 추가. 내용은 CHANGELOG 항목과 대조했다.
 
 - **폐기된 Claude 모델 교체: Sonnet 5.5 + 구조화 출력** — `src/lib/ai/llm.ts`, `src/lib/ai/{analyze,briefing,discover,news-eval,review}.ts`, `src/app/api/note-to-rule/route.ts`, `package.json`, `tests/llm-anthropic.test.mjs`
   - 원인/이유: 운영 브리핑이 `404 not_found_error: model: claude-sonnet-4-5 was not found. It was retired on 2026-11-30`로 실패했다. `smart`·`briefing` 기본 모델이 폐기된 모델이라 분석·발굴·노트 검토도 같은 이유로 실패했을 것으로 추정한다(브리핑 외 기능은 운영 로그 미확인). 후속 모델인 Sonnet 5.5는 기존 방식인 강제 `tool_choice`(`type: "tool"`)를 400으로 거부한다.

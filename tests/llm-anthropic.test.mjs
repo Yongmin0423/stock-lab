@@ -61,6 +61,16 @@ try {
   assert.equal(converted.properties.items.items.additionalProperties, false);
   assert.equal(converted.properties.confidence.minimum, undefined);
   assert.equal(converted.properties.items.maxItems, undefined);
+  // 회귀(2026-12): 범위를 지우기만 하면 모델이 1~5 대신 더 큰 점수를 낸다. 좁은 정수 범위는 enum으로 보존한다.
+  assert.deepEqual(converted.properties.confidence.enum, [1, 2, 3, 4, 5]);
+  // enum으로 못 바꾸는 제약은 description에 남긴다.
+  assert.match(converted.properties.items.description, /최대 3개/);
+  const wide = toStructuredOutputSchema({ type: "number", description: "점수", minimum: 0, maximum: 100 });
+  assert.equal(wide.enum, undefined);
+  assert.equal(wide.minimum, undefined);
+  assert.equal(wide.description, "점수 제약: 0 이상 100 이하");
+  assert.equal(toStructuredOutputSchema({ type: "integer", minimum: 0, maximum: 1000 }).enum, undefined);
+  assert.match(toStructuredOutputSchema({ type: "string", maxLength: 80 }).description, /최대 80자/);
   assert.deepEqual(converted.properties.verdict.enum, ["매수검토", "관망"]);
   assert.equal(schema.properties.confidence.minimum, 1);
 
