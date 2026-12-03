@@ -2,23 +2,34 @@ import { and, asc, eq, ilike, sql, type SQL } from "drizzle-orm";
 import { cacheLife, cacheTag } from "next/cache";
 import { getDb } from "@/lib/db";
 import { stocksMaster } from "@/lib/db/schema";
+import { createSeedOnce } from "@/lib/seed-once";
 import { UNIVERSE_US } from "@/lib/universe";
 
 const PAGE_SIZE = 50;
 
-/** 미국 대형주 시드 (1회) — 전체 종목 목록에 US도 보이도록 */
-export async function seedUsIfEmpty() {
-  const db = getDb();
-  const [{ c }] = await db
-    .select({ c: sql<number>`count(*)::int` })
-    .from(stocksMaster)
-    .where(eq(stocksMaster.market, "US"));
-  if (c > 0) return;
-  await db
-    .insert(stocksMaster)
-    .values(UNIVERSE_US.map((u) => ({ code: u.symbol.replace("US:", ""), name: u.name, market: "US" as const })))
-    .onConflictDoNothing();
-}
+/**
+ * 미국 대형주 시드 (1회) — 전체 종목 목록에 US도 보이도록
+ * 확인은 인스턴스당 한 번, 기본키 조회 한 번으로 한다. 예전에는 /stocks 요청마다 캐시 밖에서
+ * 인덱스 없는 market 조건으로 count(*)를 실행했고, 이 조회가 statement timeout으로 실패했다.
+ * 확인용 종목이 없으면 시드를 다시 넣는다(onConflictDoNothing이라 기존 행은 그대로).
+ */
+export const seedUsIfEmpty = createSeedOnce({
+  async exists() {
+    const probe = UNIVERSE_US[0].symbol.replace("US:", "");
+    const rows = await getDb()
+      .select({ code: stocksMaster.code })
+      .from(stocksMaster)
+      .where(eq(stocksMaster.code, probe))
+      .limit(1);
+    return rows.length > 0;
+  },
+  async seed() {
+    await getDb()
+      .insert(stocksMaster)
+      .values(UNIVERSE_US.map((u) => ({ code: u.symbol.replace("US:", ""), name: u.name, market: "US" as const })))
+      .onConflictDoNothing();
+  },
+});
 
 /** 전체 종목 목록 — 페이지네이션 + 이름/코드 필터 + 시장 필터 */
 export async function listMaster(opts: { page?: number; q?: string; market?: "US" | "KR" } = {}) {
