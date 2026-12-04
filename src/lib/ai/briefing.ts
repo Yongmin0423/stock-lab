@@ -1,26 +1,10 @@
-import { z } from "zod";
 import { llmJson } from "./llm.ts";
+import { buildBriefingOutputSchema, normalizeBriefingOutput, type BriefingResult } from "./briefing-output.ts";
 import type { StockComparison } from "../research/briefing-comparison.ts";
 import type { MarketBarItem } from "@/lib/market-overview";
 import type { RuleResult } from "@/lib/rules";
 
-export const BriefingSchema = z.object({
-  market_summary: z.string(),
-  stock_sections: z.array(
-    z.object({
-      symbol: z.string(),
-      summary: z.string(),
-    }),
-  ),
-  watch_items: z.array(
-    z.object({
-      symbol: z.string(),
-      reason: z.string(),
-      basis: z.string(),
-    }),
-  ),
-});
-export type BriefingResult = z.infer<typeof BriefingSchema>;
+export { BriefingSchema, type BriefingResult } from "./briefing-output.ts";
 
 export interface BriefingStockInput {
   symbol: string;
@@ -156,7 +140,7 @@ ${ctx.stocks
 
 시장 요약은 가장 중요한 해석을 먼저 쓰고, 이를 뒷받침하는 시장 지표·관심종목의 공통점 또는 차이와 가장 큰 불확실성을 연결하라. 개별 관심종목만으로 시장 전체를 일반화하지 마라.
 
-종목별 summary는 다음 순서로 쓰되 제목을 기계적으로 반복하거나 모든 종목에 같은 분량을 쓰지 마라:
+stock_sections에는 위 Watchlist의 모든 종목을 각 종목 심볼(예: KR:005930)을 키로 하나씩 빠짐없이 쓰라. 종목별 분석은 다음 순서로 쓰되 제목을 기계적으로 반복하거나 모든 종목에 같은 분량을 쓰지 마라:
 1. 핵심 해석: 현재 자료에서 가장 중요한 판단과 이유를 먼저 설명하라.
 2. 확인된 변화와 근거: 시세·재무지표·룰·뉴스·관련 투자 노트 중 핵심 해석에 필요한 내용을 연결하라. 가능한 경우 근거 수치와 note-ID 또는 뉴스 출처·날짜를 명시하라.
 3. 기존 판단 영향과 반대 근거: 기존 판단의 유지/강화/약화/재검토 필요 여부, 상충하는 근거 또는 자료 한계를 설명하라. 과거 판단이 없으면 현재 해석의 한계를 설명하라.
@@ -172,49 +156,8 @@ watch_items는 변동률·룰 통과 개수 순서가 아닌 판단의 중요도
     user,
     schemaName: "submit_briefing",
     maxTokens: 8000,
-    schema: {
-      type: "object",
-      properties: {
-        market_summary: { type: "string", description: "핵심 해석 → 시장·관심종목 근거 → 불확실성을 연결한 시장 요약 3~5문장" },
-        stock_sections: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              symbol: { type: "string" },
-              summary: {
-                type: "string",
-                description: "핵심 해석을 먼저 쓰고 관련 지표·뉴스·원칙의 근거와 반대 근거·기존 판단 영향을 연결한 종목별 분석. 다음 확인은 필요할 때만 한 문장",
-              },
-            },
-            required: ["symbol", "summary"],
-          },
-        },
-        watch_items: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              symbol: { type: "string" },
-              reason: { type: "string", description: "지금 왜 주목해야 하는지" },
-              basis: { type: "string", description: "근거 출처 (룰/노트/과거 분석/이벤트)" },
-            },
-            required: ["symbol", "reason", "basis"],
-          },
-          description: "0~3개. 억지로 만들지 말 것",
-        },
-      },
-      required: ["market_summary", "stock_sections", "watch_items"],
-    },
+    schema: buildBriefingOutputSchema(ctx.stocks),
   });
 
-  const parsed = BriefingSchema.parse(result);
-  const symbols = new Set(ctx.stocks.map((stock) => stock.symbol));
-  const returned = parsed.stock_sections.map((section) => section.symbol);
-  if (returned.length !== symbols.size || new Set(returned).size !== returned.length || returned.some((symbol) => !symbols.has(symbol))) {
-    throw new Error("브리핑 종목 목록이 입력과 일치하지 않습니다.");
-  }
-  if (parsed.watch_items.length > 3 || new Set(parsed.watch_items.map((item) => item.symbol)).size !== parsed.watch_items.length
-    || parsed.watch_items.some((item) => !symbols.has(item.symbol))) throw new Error("브리핑 주목 종목이 올바르지 않습니다.");
-  return parsed;
+  return normalizeBriefingOutput(result, ctx.stocks);
 }
