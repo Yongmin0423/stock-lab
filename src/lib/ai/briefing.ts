@@ -1,6 +1,7 @@
 import { llmJson } from "./llm.ts";
 import { buildBriefingOutputSchema, normalizeBriefingOutput, type BriefingResult } from "./briefing-output.ts";
 import type { StockComparison } from "../research/briefing-comparison.ts";
+import type { BriefingNewsItem } from "../news-text.ts";
 import type { MarketBarItem } from "@/lib/market-overview";
 import type { RuleResult } from "@/lib/rules";
 
@@ -35,7 +36,7 @@ export interface BriefingStockInput {
     risks: string[];
     challenges: string[];
   } | null;
-  news: Array<{ headline: string; source: string | null; url: string; publishedAt: Date | null; isNew: boolean }>;
+  news: BriefingNewsItem[];
   relatedNotes: Array<{ id: number; title: string; tags: string[]; content: string }>;
 }
 
@@ -91,7 +92,9 @@ ${SLOT_ROLE[ctx.slot]}
   룰 진입/이탈, 과거 분석의 판단 근거에 변화가 생긴 경우, 내 원칙(노트)과 연결된 뉴스 등.
 - watch_items의 basis에는 근거 출처를 명시 (예: "룰: 저평가 우량주", "6/28 분석의 관망 사유", "노트: 안전마진").
 - 제공된 데이터에 없는 수치를 만들지 마라. 사용자의 투자 원칙과 관련 깊은 정보를 우선하라.
-- 뉴스 제목만으로 확인할 수 없는 원인·영향을 추정하지 말고 "확인 불가"라고 명시하라.
+- 뉴스는 제목과 공급자 요약(summary)까지만 확인된 내용이다. 그것으로 확인할 수 없는 원인·영향을 추정하지 말고 "확인 불가"라고 명시하라.
+- 뉴스의 preEval(호재/악재·중요도·원칙 연결)은 수집 시 경량 모델이 매긴 사전 평가다. 사실이 아니므로 제목·요약으로 다시 판단하고, 그대로 인용하지 마라.
+- 뉴스를 근거로 쓸 때는 news-ID(예: [news-123])를 함께 적어라.
 - 사실과 해석을 구분하고, 기존 분석의 판단 근거가 유지되는지 반드시 점검하라.
 - 직전 브리핑은 과거 AI의 해석이며 검증된 사실이 아니다. 현재 자료로 다시 검토하라.
 - 비교 계산 결과를 우선하라. 당일 등락률과 직전 스냅샷 대비 가격 변화율은 서로 다르다.
@@ -142,7 +145,7 @@ ${ctx.stocks
 
 stock_sections에는 위 Watchlist의 모든 종목을 각 종목 심볼(예: KR:005930)을 키로 하나씩 빠짐없이 쓰라. 종목별 분석은 다음 순서로 쓰되 제목을 기계적으로 반복하거나 모든 종목에 같은 분량을 쓰지 마라:
 1. 핵심 해석: 현재 자료에서 가장 중요한 판단과 이유를 먼저 설명하라.
-2. 확인된 변화와 근거: 시세·재무지표·룰·뉴스·관련 투자 노트 중 핵심 해석에 필요한 내용을 연결하라. 가능한 경우 근거 수치와 note-ID 또는 뉴스 출처·날짜를 명시하라.
+2. 확인된 변화와 근거: 시세·재무지표·룰·뉴스·관련 투자 노트 중 핵심 해석에 필요한 내용을 연결하라. 가능한 경우 근거 수치와 note-ID 또는 news-ID를 명시하라.
 3. 기존 판단 영향과 반대 근거: 기존 판단의 유지/강화/약화/재검토 필요 여부, 상충하는 근거 또는 자료 한계를 설명하라. 과거 판단이 없으면 현재 해석의 한계를 설명하라.
 4. 다음 확인: 해석을 바꿀 핵심 조건이 있을 때만 한 문장으로 마무리하라. 이전 과제가 있다면 해소/미해결/확인 불가를 짚되 조사 질문 목록을 만들지 마라.
 중요한 종목에 설명을 집중하고 나머지는 짧게 정리하라. 의미 있는 해석이나 변화가 없을 때만 "특이사항 없음"을 쓰고, 자료가 부족하면 무엇까지 해석 가능한지 설명하라.

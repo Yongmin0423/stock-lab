@@ -1,3 +1,11 @@
+### 2026-12-05
+
+- **뉴스 요약 수집과 브리핑 뉴스 근거 정리 (브리핑 고도화 1단계)** — `src/lib/news-text.ts`, `src/lib/providers/{finnhub,naver-news,types}.ts`, `src/lib/db/schema.ts`, `src/lib/db/queries/news.ts`, `src/lib/cache.ts`, `src/lib/ai/news-eval.ts`, `src/lib/ai/briefing.ts`, `src/lib/briefing-run.ts`, `tests/news-summary.test.mjs`, `package.json`, `docs/브리핑_고도화_계획.md`
+  - 원인/이유: 공급자가 기사 요약(Finnhub `summary`, 네이버 `description`)을 주는데 제목만 저장하고 있었다. 브리핑과 뉴스 사전 평가가 제목만 보고 원인·영향을 판단해야 했고, 이미 저장된 사전 평가(호재/악재·중요도·원칙 관련성)도 브리핑에 넘기지 않았다. 2026-12-05 실제 응답 확인: Finnhub AAPL 20건 모두 요약(평균 271자), 네이버 "삼성전자" 20건 모두 발췌(평균 139자).
+  - 수정: 요약의 태그·엔티티를 정리해 500자까지 `news.summary`에 저장한다. 제목과 같거나 제목에 포함된 요약은 저장하지 않고, 기존 행은 다시 받을 때 요약을 채운다(`coalesce`). 뉴스 사전 평가는 제목과 요약을 함께 본다. 브리핑에는 뉴스마다 `news-ID`·제목·요약(300자)·사전 평가를 넘기고, 직전 브리핑 이후 → 사전 중요도 → 최신 순으로 8건을 고른다. 프롬프트에 "제목·요약까지만 확인된 내용", "사전 평가는 참고값", "뉴스 근거는 news-ID와 함께"를 추가했다. 화면 표시·분석 기능의 뉴스 입력·노트 선택은 바꾸지 않았다. 계획서를 사실→원칙→판단→검증 설계로 개정했다.
+  - DB 변경(배포 전에 실행 필요. 실행하지 않고 배포하면 `news` 전체 조회가 실패한다): `ALTER TABLE news ADD COLUMN IF NOT EXISTS summary text;`
+  - 검증: `tests/news-summary.test.mjs` 추가(태그·엔티티 정리, 길이 제한, 제목과 같은 요약 제외, 브리핑 뉴스 정렬·사전 평가 분리·요약 축약, 공급자→저장→평가→브리핑 연결). `test:briefing`, 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 운영 DB 컬럼 추가, 배포 후 요약 저장, 실제 브리핑 품질·생성 시간은 미확인.
+
 ### 2026-12-04
 
 - **아침 브리핑 cron을 미국 장 일정(KST 화~토)에 맞춤** — `vercel.json`, `docs/연결_가이드.md`

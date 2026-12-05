@@ -1,3 +1,4 @@
+import { newsSummary } from "@/lib/news-text";
 import { getUsDailyCandles } from "./kis";
 import type { Candle, Fundamentals, MarketDataProvider, NewsItem, SymbolInfo } from "./types";
 
@@ -88,7 +89,7 @@ export const finnhub: MarketDataProvider = {
     if (!apiKey()) return [];
     const to = new Date().toISOString().slice(0, 10);
     const from = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);
-    const d = await get<Array<{ headline: string; source: string; url: string; datetime: number }>>(
+    const d = await get<Array<{ headline: string; source: string; url: string; datetime: number; summary?: string }>>(
       "/company-news",
       { symbol: code, from, to },
     );
@@ -97,6 +98,7 @@ export const finnhub: MarketDataProvider = {
       source: n.source,
       url: n.url,
       publishedAt: new Date(n.datetime * 1000),
+      summary: newsSummary(n.headline, n.summary),
     }));
   },
 
