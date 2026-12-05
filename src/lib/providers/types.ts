@@ -37,6 +37,8 @@ export interface NewsItem {
   source: string;
   url: string;
   publishedAt: Date;
+  /** 공급자가 주는 기사 요약·본문 발췌 (정리 후, 없으면 null) */
+  summary?: string | null;
 }
 
 export interface SymbolInfo {
