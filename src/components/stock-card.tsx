@@ -10,6 +10,16 @@ const VERDICT_COLOR: Record<string, string> = {
   회피: "text-[var(--down)] border-[rgba(49,130,246,0.4)]",
 };
 
+const seoulDay = (d: Date) => d.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" });
+
+/** 저장 시세를 먼저 보여 주므로, 오늘(KST) 시세가 아니면 날짜까지 표시해 오래된 값을 오늘 값처럼 보이지 않게 한다. */
+function formatQuoteTime(asOf: Date): string {
+  const time = asOf.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit" });
+  if (seoulDay(asOf) === seoulDay(new Date())) return time;
+  const date = asOf.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric" });
+  return `${date} ${time}`;
+}
+
 export function StockCard({
   quote,
   closes = [],
@@ -81,11 +91,7 @@ export function StockCard({
       )}
 
       <div className="mt-2 text-[11px] text-[var(--text-faint)]">
-        {quote.asOf.toLocaleTimeString("ko-KR", {
-          timeZone: "Asia/Seoul",
-          hour: "2-digit",
-          minute: "2-digit",
-        })} 기준
+        {formatQuoteTime(quote.asOf)} 기준
         {quote.isMock && " · 모의 데이터"}
       </div>
     </div>
