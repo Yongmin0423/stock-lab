@@ -35,6 +35,7 @@ export async function listLatestNewsForSymbols(symbols: string[], perSymbol = 2)
     SELECT id,
            stock_symbol AS "stockSymbol",
            headline,
+           summary,
            source,
            url,
            published_at AS "publishedAt",

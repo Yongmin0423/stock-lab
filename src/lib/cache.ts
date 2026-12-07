@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { candles, financials, news, quotes } from "./db/schema";
 import { providerFor } from "./providers/factory";
@@ -226,7 +226,7 @@ export async function getNewsCached(symbol: string, name: string, evaluate = fal
       if (!hasAiKey()) return;
 
       const unevaluated = await db
-        .select({ id: news.id, headline: news.headline })
+        .select({ id: news.id, headline: news.headline, summary: news.summary })
         .from(news)
         .where(and(eq(news.stockSymbol, symbol), isNull(news.sentiment)))
         .orderBy(desc(news.publishedAt))
@@ -275,14 +275,23 @@ export async function getNewsCached(symbol: string, name: string, evaluate = fal
     const rowsByUrl = new Map(
       items.map((n) => [
         n.url,
-        { stockSymbol: symbol, headline: n.headline, source: n.source, url: n.url, publishedAt: n.publishedAt, fetchedAt: new Date() },
+        {
+          stockSymbol: symbol,
+          headline: n.headline,
+          summary: n.summary ?? null,
+          source: n.source,
+          url: n.url,
+          publishedAt: n.publishedAt,
+          fetchedAt: new Date(),
+        },
       ]),
     );
     if (rowsByUrl.size > 0) {
       await db
         .insert(news)
         .values([...rowsByUrl.values()])
-        .onConflictDoUpdate({ target: news.url, set: { fetchedAt: new Date() } });
+        // 요약이 없던 기존 행도 다시 받으면 채운다 (새 요약이 없으면 기존 값 유지)
+        .onConflictDoUpdate({ target: news.url, set: { fetchedAt: new Date(), summary: sql`coalesce(excluded.summary, ${news.summary})` } });
     }
 
     if (evaluate) await evaluateStoredNews();

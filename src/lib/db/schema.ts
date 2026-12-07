@@ -73,6 +73,7 @@ export const news = pgTable(
       .notNull()
       .references(() => stocks.symbol, { onDelete: "cascade" }),
     headline: text("headline").notNull(),
+    summary: text("summary"), // 공급자 기사 요약·발췌 (2026-12 추가, 이전 행은 null)
     source: text("source"),
     url: text("url").notNull().unique(),
     publishedAt: timestamp("published_at"),

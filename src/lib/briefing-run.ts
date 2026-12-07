@@ -12,6 +12,7 @@ import { createBriefingSnapshot, readBriefingSnapshots } from "@/lib/briefing-sn
 import { compareBriefingSnapshots } from "@/lib/research/briefing-comparison";
 import { compareBriefingOnWorker } from "@/lib/research/client";
 import { selectNotesForAI } from "@/lib/notes-for-ai";
+import { selectBriefingNews } from "@/lib/news-text";
 
 /** 브리핑 생성 전체 파이프라인 — 수동 버튼(/api/briefing)과 cron(/api/cron/briefing)이 공용 */
 export async function generateBriefing(slot: "morning" | "evening"): Promise<{ row: BriefingRow; isMock: boolean }> {
@@ -64,13 +65,8 @@ export async function generateBriefing(slot: "morning" | "evening"): Promise<{ r
             challenges: latest.challenges ?? [],
           }
         : null,
-      news: newsRows.slice(0, 8).map((n) => ({
-        headline: n.headline,
-        source: n.source,
-        url: n.url,
-        publishedAt: n.publishedAt,
-        isNew: n.publishedAt != null && (!prev || n.publishedAt > prev.createdAt),
-      })),
+      // 직전 브리핑 이후 → 사전 평가 중요도 → 최신 순, 제목·요약·사전 평가를 함께 전달
+      news: selectBriefingNews(newsRows, prev?.createdAt ?? null),
       relatedNotes: notes
         .filter((n) => n.relatedSymbols.includes(s.symbol))
         .slice(0, 3)
