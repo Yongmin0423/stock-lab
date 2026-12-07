@@ -21,6 +21,8 @@ import { isMarketOpen } from "@/lib/market-hours";
 import type { Quote } from "@/lib/providers/types";
 import { evaluateRules, ruleMetrics } from "@/lib/rules";
 import { isOperator } from "@/lib/operator";
+import { createStepTimer } from "@/lib/timing";
+import type { QuoteSource } from "@/lib/cache";
 
 export const metadata = {
   ...pageMetadata("주식 공부와 AI 리서치", "한국·미국 관심 종목의 시세와 재무 지표, AI 분석 및 시장 브리핑을 확인하세요.", "/"),
@@ -57,27 +59,45 @@ export default function Dashboard() {
 }
 
 async function DashboardContent() {
-  const operator = await isOperator();
+  // 단계별 소요 시간 기록 (성능 측정용). 실행 순서는 바꾸지 않는다 — DB 조회 병렬화는 statement_timeout 이력이 있다.
+  const timer = createStepTimer("home");
+  const operator = await timer.step("operator", () => isOperator());
   if (!hasDb()) return <DbSetupNotice />;
 
   let quotes: Quote[];
   const quoteFailures: Array<{ name: string; message: string; usingCache: boolean }> = [];
+  const quoteSources: Record<QuoteSource, number> = { cache: 0, deferred: 0, provider: 0, "stale-cache": 0, none: 0 };
   try {
-    quotes = await getWatchlistWithQuotes((failure) => quoteFailures.push(failure));
+    quotes = await timer.step("quotes", () =>
+      getWatchlistWithQuotes(
+        (failure) => quoteFailures.push(failure),
+        (source) => quoteSources[source]++,
+      ),
+    );
   } catch (e) {
+    timer.note("error", "quotes");
+    timer.log();
     return <DbSetupNotice error={e instanceof Error ? e.message : "알 수 없는 오류"} />;
   }
 
   const symbols = quotes.map((q) => q.symbol);
   const [bar, extras, verdicts, enabledRules, brief, recentNotes, discovery] = [
-    await getMarketBar(),
-    await getDashboardExtras(symbols),
-    await latestVerdicts(),
-    await listEnabledRules(),
-    await latestBriefing(),
-    operator ? (await listNotes()).slice(0, 3) : [],
-    await latestDiscovery(),
+    await timer.step("marketBar", () => getMarketBar()),
+    await timer.step("extras", () => getDashboardExtras(symbols)),
+    await timer.step("verdicts", () => latestVerdicts()),
+    await timer.step("rules", () => listEnabledRules()),
+    await timer.step("briefing", () => latestBriefing()),
+    operator ? (await timer.step("notes", () => listNotes())).slice(0, 3) : [],
+    await timer.step("discovery", () => latestDiscovery()),
   ];
+  timer.note("symbols", symbols.length);
+  timer.note("quoteCache", quoteSources.cache);
+  timer.note("quoteDeferred", quoteSources.deferred);
+  timer.note("quoteProvider", quoteSources.provider);
+  timer.note("quoteStale", quoteSources["stale-cache"]);
+  timer.note("quoteNone", quoteSources.none);
+  timer.note("operator", operator);
+  timer.log();
 
   // 추천 리스트: 최근 발굴 결과 중 아직 watchlist에 없는 것만
   const recommendations = (discovery?.picks ?? []).filter((p) => !symbols.includes(p.symbol)).slice(0, 3);
@@ -155,6 +175,12 @@ async function DashboardContent() {
         <div className="mb-4 rounded-xl border border-[rgba(217,166,63,0.4)] bg-[rgba(217,166,63,0.08)] px-4 py-3 text-sm text-[var(--gold)]">
           일부 시세가 모의 데이터입니다 — <code className="font-mono">.env.local</code>의 키 설정을 확인하세요.
         </div>
+      )}
+
+      {quoteSources.deferred > 0 && (
+        <p className="mb-4 text-xs text-[var(--text-faint)]">
+          시세 {quoteSources.deferred}종목은 저장된 값을 먼저 보여 주고 있어요(카드의 기준 시각 참고). 최신 시세는 지금 받아 오는 중이라 새로고침하면 반영됩니다.
+        </p>
       )}
 
       {quoteFailures.length > 0 && (

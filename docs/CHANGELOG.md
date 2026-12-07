@@ -1,4 +1,25 @@
+### 2026-12-07
+
+- **홈 만료 시세를 저장값으로 먼저 보여 주고 응답 뒤 갱신** — `src/lib/quote-batch.ts`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `src/app/page.tsx`, `src/components/stock-card.tsx`, `tests/home-quotes.test.mjs`, `docs/홈_로딩_개선.md`, `docs/홈_로딩_측정.md`
+  - 원인/이유: `[timing] home` 실측에서 13종목이 모두 만료된 첫 진입은 total 10,683ms였다. 그중 quotes가 8,362ms(78%)였고 `quoteProvider=13`이었다. 외부 시세 API 13회 순차 호출과 DB 저장 13회(왕복 약 143ms)를 응답 안에서 기다린 것이 원인이다. DB 조회 자체는 주원인이 아니었다.
+  - 수정: 홈 관심 종목에 한해, 저장값이 있는 만료 종목은 그 저장값을 바로 보여 준다(출처 `deferred`). 갱신은 `after()`로 응답 뒤에 순차 실행하고, 같은 인스턴스 안의 중복 갱신은 막는다. 저장값이 없는 종목은 기존처럼 응답 안에서 받아 온다. 카드 기준 시각이 오늘이 아니면 날짜를 표시하고, 지연된 종목이 있으면 안내 문구를 띄운다. 순차 실행, 실패 시 낡은 값 규칙, 다른 화면의 갱신 방식은 유지했다.
+  - 검증:
+    - 로컬 운영 빌드에서 같은 조건으로 total 10,683ms → 3,772ms(−64.7%), quotes 8,362ms → 1,258ms, 외부 호출 13 → 0.
+    - `tests/dashboard-production.test.mjs` 통과(재시작 1: 3,836/1,898/1,895ms, 재시작 2: 3,891/1,856/1,826ms).
+    - `tests/home-quotes.test.mjs` 지연 갱신 케이스 통과.
+    - 미확인: 응답 뒤 갱신의 실제 반영(새로고침 시 `quoteCache=13`), Vercel 배포 환경의 효과와 함수 리전.
+
 ### 2026-12-02
+
+- **홈 관심 종목 시세 N+1 조회 제거와 KIS 토큰 메모리 재사용** — `src/lib/quote-batch.ts`, `src/lib/token-memo.ts`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `src/lib/providers/kis.ts`, `src/lib/market-overview.ts`, `tests/home-quotes.test.mjs`
+  - 원인/이유: 코드 분석상 홈 본문은 관심 종목마다 저장 시세 조회(DB) → 만료 시 KIS 토큰 조회(DB) → 외부 시세 → 저장(DB)을 순차로 반복한다. 시세 TTL이 2분이라 대부분의 방문에서 이 경로를 탄다. DB(Sydney)와 함수 리전 사이 왕복이 종목 수만큼 곱해지는 것이 지연의 큰 부분으로 추정한다(실측 전). 환율 요청에는 제한 시간이 없어 응답이 늦으면 본문 전체가 기다릴 수 있었다(규칙 위반).
+  - 수정: 관심 종목의 저장 시세를 `inArray` 한 번으로 읽는다(`getQuotesCached`). 신선도 판정·실패 시 낡은 저장값·모의 데이터 미저장 규칙은 그대로이고, 외부 호출과 저장은 종목 순서대로 순차 실행을 유지했다(KIS 초당 제한, DB 동시 쿼리 회피). KIS 토큰은 함수 인스턴스 메모리에 보관해 유효한 동안 DB를 다시 읽지 않고, 동시 요청은 한 번만 로드하며, 실패는 기억하지 않는다. 인스턴스 간 공유·재발급 제한 대응은 기존처럼 DB에 둔다. 환율 요청에 5초 제한 시간과 HTTP 상태 확인을 추가했다. 시장 바 분리·만료 시세 요청 밖 갱신·리전은 이번에 바꾸지 않았다.
+  - 검증: `tests/home-quotes.test.mjs` 추가(종목 4개에 저장 시세 조회 1회, 신선 종목 외부 호출 생략, 외부 호출 동시 1개, 실패 시 낡은 값·없음 처리와 순서, 모의 미저장, 토큰 동시 요청 1회 로드·유효 기간 재사용·만료 10분 전 재로드·실패 미기억). 기존 단위 테스트, `seo-routes`, 변경 파일 린트, 타입 검사, `pnpm build` 통과. `operator-routes`는 200초 안에 끝나지 않았다. 이번 변경 전 코드에서도 120초 넘게 끝나지 않았으므로 기존 문제로 추정한다(원인 미확인). `tests/dashboard-production.test.mjs`(운영 DB 사용)와 개선 전후 실측은 아직 실행하지 않았다.
+
+- **홈 로딩 측정 도구 추가** — `scripts/measure-home.mjs`, `src/lib/timing.ts`, `src/app/page.tsx`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `docs/홈_로딩_측정.md`, `tests/measure-home.test.mjs`
+  - 원인/이유: 홈 첫 진입이 느리다는 체감은 있으나 현재 수치와 단계별 원인이 없었다. 이전 개선(2026-10)은 원인을 측정하지 않은 채 여러 변경을 묶어 적용했다가 무한 로딩 재현으로 되돌렸다.
+  - 수정: 바깥에서 홈을 반복 요청해 헤더 도착·본문 완성(`Watchlist` 표식)·완료 시각의 중앙값·p90을 재고 기록 표에 한 줄을 추가하는 스크립트를 만들었다. 홈 본문 렌더링마다 단계별 소요 시간과 시세 출처(저장값/외부 API/실패 후 저장값/없음) 개수를 `[timing] home` 한 줄 로그로 남긴다. 이를 위해 `getQuoteCached`·`getWatchlistWithQuotes`에 선택적 출처 콜백을 추가했다. 조회 순서·순차 실행·캐시·Suspense 구조는 바꾸지 않았다. 측정 방법, 기록 표, 코드 분석으로 정리한 개선 후보를 `docs/홈_로딩_측정.md`에 정리했다.
+  - 검증: `tests/measure-home.test.mjs`(가짜 스트리밍 서버로 청크 경계 표식·셸만 온 응답 실패 처리·시간 초과·백분위·기록 행 형식·타이밍 로그 형식), CLI를 가짜 서버에 실행해 기록 파일 추가 확인, 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. `tests/dashboard-production.test.mjs`(운영 DB 사용)와 실제 홈 측정은 아직 실행하지 않았다.
 
 - **폐기된 Claude 모델 교체: Sonnet 5.5 + 구조화 출력** — `src/lib/ai/llm.ts`, `src/lib/ai/{analyze,briefing,discover,news-eval,review}.ts`, `src/app/api/note-to-rule/route.ts`, `package.json`, `tests/llm-anthropic.test.mjs`
   - 원인/이유: 운영 브리핑이 `404 not_found_error: model: claude-sonnet-4-5 was not found. It was retired on 2026-11-30`로 실패했다. `smart`·`briefing` 기본 모델이 폐기된 모델이라 분석·발굴·노트 검토도 같은 이유로 실패했을 것으로 추정한다(브리핑 외 기능은 운영 로그 미확인). 후속 모델인 Sonnet 5.5는 기존 방식인 강제 `tool_choice`(`type: "tool"`)를 400으로 거부한다.

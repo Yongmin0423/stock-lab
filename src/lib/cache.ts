@@ -1,10 +1,15 @@
-import { and, asc, desc, eq, gte, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { getDb } from "./db";
 import { candles, financials, news, quotes } from "./db/schema";
 import { providerFor } from "./providers/factory";
 import { parseSymbol, type Quote } from "./providers/types";
+import { after } from "next/server";
+import { resolveQuotes, type QuoteBatchCallbacks, type QuoteBatchDeps, type QuoteSource } from "./quote-batch";
 
 const QUOTE_TTL_MS = 2 * 60 * 1000;
+
+/** 시세를 어디서 가져왔는지 (성능 측정용): 신선한 캐시 / 외부 API / 실패 후 낡은 캐시 / 없음 */
+export type { QuoteSource };
 
 function cachedQuote(
   symbol: string,
@@ -36,6 +41,7 @@ export async function getQuoteCached(
   name: string,
   force = false,
   onFailure?: (message: string, usingCache: boolean) => void,
+  onSource?: (source: QuoteSource) => void,
 ): Promise<Quote | null> {
   const db = getDb();
   const { code } = parseSymbol(symbol);
@@ -45,6 +51,7 @@ export async function getQuoteCached(
   });
 
   if (!force && cached && Date.now() - cached.fetchedAt.getTime() < QUOTE_TTL_MS) {
+    onSource?.("cache");
     return cachedQuote(symbol, name, cached);
   }
 
@@ -59,12 +66,74 @@ export async function getQuoteCached(
           set: { price: fresh.price, changePct: fresh.changePct, fetchedAt: new Date() },
         });
     }
+    onSource?.("provider");
     return { ...fresh, symbol, name };
   } catch (e) {
     onFailure?.(e instanceof Error ? e.message : "시세 조회 실패", Boolean(cached));
+    onSource?.(cached ? "stale-cache" : "none");
     if (cached) return cachedQuote(symbol, name, cached);
     return null; // 한 종목 실패가 전체를 막지 않도록
   }
+}
+
+/** 이 함수 인스턴스에서 응답 뒤 갱신 중인 종목 (같은 종목을 동시에 두 번 갱신하지 않도록) */
+const refreshingQuotes = new Set<string>();
+
+/**
+ * 여러 종목 시세 (홈 관심 종목용). 규칙은 getQuoteCached와 같고,
+ * 저장된 시세를 한 번에 읽어 종목마다 하던 DB 조회를 없앤다. 외부 호출·저장은 순차.
+ *
+ * `deferStaleRefresh`: 만료된 저장 시세를 기준 시각과 함께 먼저 보여 주고, 외부 갱신은 응답을 보낸 뒤
+ * (`after`) 순차로 한다. 2026-12-07 로컬 측정에서 홈 10.7초 중 8.4초가 만료 시세 13종목의 외부 조회 대기였다.
+ * 저장값이 없는 종목은 지금 바로 조회한다.
+ */
+export async function getQuotesCached(
+  items: Array<{ symbol: string; name: string }>,
+  callbacks: QuoteBatchCallbacks = {},
+  { deferStaleRefresh = false }: { deferStaleRefresh?: boolean } = {},
+): Promise<Quote[]> {
+  const deferStale = deferStaleRefresh
+    ? (stale: Array<{ symbol: string; name: string }>) => {
+        const targets = stale.filter((s) => !refreshingQuotes.has(s.symbol));
+        if (targets.length === 0) return;
+        for (const t of targets) refreshingQuotes.add(t.symbol);
+        after(async () => {
+          try {
+            await resolveQuotes<Quote>(targets, quoteDeps(0), {
+              onFailure: ({ symbol, message }) => console.error(`[quotes] 응답 뒤 갱신 실패 ${symbol}: ${message}`),
+            });
+          } catch (e) {
+            console.error(`[quotes] 응답 뒤 갱신 실패: ${e instanceof Error ? e.message : "알 수 없는 오류"}`);
+          } finally {
+            for (const t of targets) refreshingQuotes.delete(t.symbol);
+          }
+        });
+      }
+    : undefined;
+  return resolveQuotes<Quote>(items, quoteDeps(QUOTE_TTL_MS), { ...callbacks, deferStale });
+}
+
+function quoteDeps(ttlMs: number): QuoteBatchDeps<Quote> {
+  const db = getDb();
+  return {
+    ttlMs,
+    async loadStored(symbols) {
+      const rows = await db.select().from(quotes).where(inArray(quotes.stockSymbol, symbols));
+      return new Map(rows.map((r) => [r.stockSymbol, r]));
+    },
+    fetchFresh: (symbol) => providerFor(symbol).getQuote(parseSymbol(symbol).code),
+    async save(symbol, fresh) {
+      await db
+        .insert(quotes)
+        .values({ stockSymbol: symbol, price: fresh.price, changePct: fresh.changePct, fetchedAt: new Date() })
+        .onConflictDoUpdate({
+          target: quotes.stockSymbol,
+          set: { price: fresh.price, changePct: fresh.changePct, fetchedAt: new Date() },
+        });
+    },
+    fromStored: cachedQuote,
+    fromFresh: (symbol, name, fresh) => ({ ...(fresh as unknown as Quote), symbol, name }),
+  };
 }
 
 const FUND_TTL_MS = 24 * 60 * 60 * 1000;

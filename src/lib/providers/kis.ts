@@ -1,6 +1,7 @@
 import { and, desc, eq, ilike } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { kisTokens, stocksMaster } from "@/lib/db/schema";
+import { createTokenMemo, type ExpiringToken } from "@/lib/token-memo";
 import { parseOverseasDailyRows } from "./kis-overseas";
 import type { Candle, Fundamentals, MarketDataProvider, NewsItem, SymbolInfo } from "./types";
 
@@ -21,10 +22,17 @@ export function hasKisKeys(): boolean {
 }
 
 /** 토큰: DB 저장, 만료 10분 전에만 재발급. 매 요청 발급 시 KIS가 차단함 (최대 함정) */
-async function getToken(): Promise<string> {
+/**
+ * KIS 접근 토큰. 함수 인스턴스 메모리에 보관해 KIS 호출마다 하던 DB 조회를 없앤다.
+ * 메모리에 없거나 만료가 가까우면 DB에 저장된 토큰을 읽고, 그것도 만료가 가까우면 새로 발급해 DB에 저장한다
+ * (KIS는 토큰 재발급 빈도를 제한하므로 인스턴스 간 공유는 DB로 유지).
+ */
+const getToken = createTokenMemo(loadToken);
+
+async function loadToken(): Promise<ExpiringToken> {
   const db = getDb();
   const cur = await db.query.kisTokens.findFirst({ orderBy: desc(kisTokens.id) });
-  if (cur && cur.expiresAt.getTime() - Date.now() > 10 * 60 * 1000) return cur.accessToken;
+  if (cur && cur.expiresAt.getTime() - Date.now() > 10 * 60 * 1000) return { token: cur.accessToken, expiresAt: cur.expiresAt };
 
   const res = await fetch(`${BASE()}/oauth2/tokenP`, {
     method: "POST",
@@ -40,11 +48,9 @@ async function getToken(): Promise<string> {
   const d = await res.json();
   if (!d.access_token) throw new Error(`KIS 토큰 발급 실패: ${JSON.stringify(d).slice(0, 200)}`);
 
-  await db.insert(kisTokens).values({
-    accessToken: d.access_token,
-    expiresAt: new Date(Date.now() + (d.expires_in ?? 86400) * 1000),
-  });
-  return d.access_token;
+  const expiresAt = new Date(Date.now() + (d.expires_in ?? 86400) * 1000);
+  await db.insert(kisTokens).values({ accessToken: d.access_token, expiresAt });
+  return { token: d.access_token, expiresAt };
 }
 
 async function kisGet(path: string, trId: string, params: Record<string, string>) {
