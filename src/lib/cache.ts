@@ -5,6 +5,8 @@ import { providerFor } from "./providers/factory";
 import { parseSymbol, type Quote } from "./providers/types";
 import { after } from "next/server";
 import { resolveQuotes, type QuoteBatchCallbacks, type QuoteBatchDeps, type QuoteSource } from "./quote-batch";
+import { acceptedNewsEvaluations } from "./news-refresh";
+import { NEWS_POOL_LIMIT } from "./news-pool";
 
 const QUOTE_TTL_MS = 2 * 60 * 1000;
 
@@ -216,52 +218,55 @@ export async function getCandlesCached(symbol: string, days: number) {
 const NEWS_TTL_MS = 60 * 60 * 1000;
 
 /** 뉴스 캐시 (1h TTL). AI 평가는 명시적인 뉴스 갱신에서만 실행 */
+/**
+ * 아직 사전 평가가 없는 이 종목 뉴스를 최신 순으로 최대 `limit`건 평가해 저장하고, 저장한 건수를 돌려준다.
+ * AI 키가 없으면 0. 평가 실패는 그대로 던진다(호출부가 처리).
+ * 모델이 돌려준 id는 이번에 넘긴 뉴스 id와 대조해 목록 밖·중복 id는 저장하지 않는다.
+ */
+export async function evaluatePendingNews(symbol: string, name: string, limit = NEWS_POOL_LIMIT): Promise<number> {
+  const { hasAiKey } = await import("./ai/analyze");
+  if (!hasAiKey()) return 0;
+  const db = getDb();
+
+  const unevaluated = await db
+    .select({ id: news.id, headline: news.headline, summary: news.summary })
+    .from(news)
+    .where(and(eq(news.stockSymbol, symbol), isNull(news.sentiment)))
+    .orderBy(desc(news.publishedAt))
+    .limit(limit);
+  if (unevaluated.length === 0) return 0;
+
+  const { evaluateNewsBatch } = await import("./ai/news-eval");
+  const { listNotes } = await import("./db/queries/notes");
+  const { selectNotesForAI } = await import("./notes-for-ai");
+  // 원칙 노트 → 이 종목 관련 노트 → 최근 노트 순으로 태그·제목만 전달
+  const digest = selectNotesForAI(await listNotes(), { symbols: [symbol], charBudget: 600, perNoteChars: 0 }).notes
+    .map((n) => `[${n.tags.join(",")}] ${n.title}`)
+    .join(" / ");
+  const evals = acceptedNewsEvaluations(await evaluateNewsBatch(unevaluated, name, digest), unevaluated.map((n) => n.id));
+  for (const ev of evals) {
+    await db
+      .update(news)
+      .set({ sentiment: ev.sentiment, importance: ev.importance, aiNote: ev.note || null })
+      .where(eq(news.id, ev.id));
+  }
+  return evals.length;
+}
+
 export async function getNewsCached(symbol: string, name: string, evaluate = false) {
   const db = getDb();
   const { market, code } = parseSymbol(symbol);
-
-  async function evaluateStoredNews() {
-    try {
-      const { hasAiKey } = await import("./ai/analyze");
-      if (!hasAiKey()) return;
-
-      const unevaluated = await db
-        .select({ id: news.id, headline: news.headline, summary: news.summary })
-        .from(news)
-        .where(and(eq(news.stockSymbol, symbol), isNull(news.sentiment)))
-        .orderBy(desc(news.publishedAt))
-        .limit(20);
-      if (unevaluated.length === 0) return;
-
-      const { evaluateNewsBatch } = await import("./ai/news-eval");
-      const { listNotes } = await import("./db/queries/notes");
-      const { selectNotesForAI } = await import("./notes-for-ai");
-      // 원칙 노트 → 이 종목 관련 노트 → 최근 노트 순으로 태그·제목만 전달
-      const digest = selectNotesForAI(await listNotes(), { symbols: [symbol], charBudget: 600, perNoteChars: 0 }).notes
-        .map((n) => `[${n.tags.join(",")}] ${n.title}`)
-        .join(" / ");
-      const evals = await evaluateNewsBatch(unevaluated, name, digest);
-      for (const ev of evals) {
-        await db
-          .update(news)
-          .set({ sentiment: ev.sentiment, importance: ev.importance, aiNote: ev.note || null })
-          .where(eq(news.id, ev.id));
-      }
-    } catch {
-      // 평가 실패는 뉴스 표시를 막지 않으며 다음 수동 갱신에서 재시도
-    }
-  }
 
   const rows = await db
     .select()
     .from(news)
     .where(eq(news.stockSymbol, symbol))
     .orderBy(desc(news.publishedAt))
-    .limit(20);
+    .limit(NEWS_POOL_LIMIT);
 
   const fresh = rows.some((r) => Date.now() - r.fetchedAt.getTime() < NEWS_TTL_MS);
   if (fresh) {
-    if (evaluate) await evaluateStoredNews();
+    if (evaluate) await evaluatePendingNews(symbol, name).catch(() => 0); // 평가 실패는 뉴스 표시를 막지 않는다
     return rows;
   }
 
@@ -294,9 +299,9 @@ export async function getNewsCached(symbol: string, name: string, evaluate = fal
         .onConflictDoUpdate({ target: news.url, set: { fetchedAt: new Date(), summary: sql`coalesce(excluded.summary, ${news.summary})` } });
     }
 
-    if (evaluate) await evaluateStoredNews();
+    if (evaluate) await evaluatePendingNews(symbol, name).catch(() => 0); // 평가 실패는 뉴스 표시를 막지 않는다
 
-    return db.select().from(news).where(eq(news.stockSymbol, symbol)).orderBy(desc(news.publishedAt)).limit(20);
+    return db.select().from(news).where(eq(news.stockSymbol, symbol)).orderBy(desc(news.publishedAt)).limit(NEWS_POOL_LIMIT);
   } catch {
     return rows; // 실패 시 기존 캐시
   }

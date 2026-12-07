@@ -1,8 +1,10 @@
 {
   "crons": [
     { "path": "/api/cron/refresh-screening?slot=morning", "schedule": "0 22 * * 1-5" },
+    { "path": "/api/cron/refresh-news?slot=morning", "schedule": "40 22 * * 1-5" },
     { "path": "/api/cron/briefing?slot=morning", "schedule": "0 23 * * 1-5" },
     { "path": "/api/cron/refresh-screening?slot=evening", "schedule": "0 6 * * 1-5" },
+    { "path": "/api/cron/refresh-news?slot=evening", "schedule": "20 7 * * 1-5" },
     { "path": "/api/cron/briefing?slot=evening", "schedule": "40 7 * * 1-5" }
   ]
 }

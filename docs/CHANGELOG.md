@@ -1,5 +1,14 @@
 ### 2026-12-07
 
+- **브리핑 고도화 1단계 마무리: 브리핑 전 뉴스 평가 cron, 종목별 노트 원칙 우선, 뉴스 전달 범위 표시** — `src/app/api/cron/refresh-news/route.ts`, `src/lib/news-refresh.ts`, `src/lib/news-pool.ts`, `src/lib/cache.ts`, `src/lib/news-text.ts`, `src/lib/notes-for-ai.ts`, `src/lib/briefing-run.ts`, `src/lib/ai/briefing.ts`, `vercel.json`, `tests/briefing-stage1.test.mjs`, `package.json`, `docs/브리핑_고도화_계획.md`
+  - 원인/이유: 운영 DB 읽기 전용 실측에서 뉴스 사전 평가가 2026-10-23 이후 0건이었다. 평가는 운영자 버튼에서만 돌아서, 최근 브리핑 11회 모두 새 뉴스를 평가 없이(=최신 순으로) 받았다. 브리핑 사이 새 뉴스는 36~355건, 종목당 최대 60건이라 13종목 중 5~11종목은 8건 한도 밖 뉴스가 버려졌고 AI는 이를 알 수 없었다. 종목별 노트는 연결 노트 중 최근 3개만 넘겨 원칙 노트가 빠질 수 있었다. 평가 저장은 모델이 돌려준 id를 넘긴 목록과 대조하지 않았다(규칙 위반).
+  - 수정
+    - 브리핑 20분 전 cron `/api/cron/refresh-news`(UTC 22:40·07:20 월~금)를 추가했다. 관심 종목 뉴스를 순차로 받고 평가 없는 최신 20건까지 평가한다. 240초 예산, 종목별 실패 격리, 실패·건너뜀은 Sentry 경고.
+    - 평가 로직을 `evaluatePendingNews`로 분리하고, 모델 평가는 넘긴 id만 중복 없이 저장한다. 수동 "뉴스 갱신"은 기존처럼 실패를 삼킨다.
+    - 종목별 노트는 `selectStockNotes`로 연결 노트 중 원칙 우선, 1,200자 예산·노트당 300자.
+    - 종목마다 새 뉴스 수·전달 수·평가 수를 프롬프트에 넣었다. 전달 건수(8)와 후보 수(20)는 유지했다.
+  - 검증: `tests/briefing-stage1.test.mjs` 추가(순차 처리·실패 격리·시간 예산, 평가 id 대조, 원칙 노트 우선·예산, 전달 범위 문구, cron 시각). `pnpm test:briefing`, `notes-for-ai`·`home-quotes`·`llm-anthropic`·`seed-once`, 타입 검사, 변경 파일 린트, `pnpm build` 통과. 로컬 운영 빌드로 cron을 운영 DB에 실행: 13종목 수집 16.3초, 실패 0. 로컬에 AI 키가 없어 평가 0건이었는데 응답이 `ok`만 돌려줘서, 키가 없으면 `warning`을 돌려주도록 고치고 다시 확인했다(5.4초, 무인증 401). 미확인: 실제 평가 소요 시간(AI 키 필요), 평가가 다음 브리핑 입력에 들어가는지, Haiku 비용, 브리핑 품질 변화. Vercel에 cron 2개가 추가된다.
+
 - **Clarity 방문 분석 동의 절차 제거** — `src/lib/clarity.ts`, `src/components/clarity-analytics.tsx`, `tests/clarity.test.mjs`, `README.md`
   - 원인/이유: 하단 동의 안내에서 "허용"을 누른 방문만 Clarity를 불러와서, 대부분의 방문이 수집되지 않았다(사용자 보고).
   - 수정: 동의 안내·설정 버튼·localStorage 선택 저장을 없애고, 방문 시 바로 Clarity 스크립트를 불러온다. 방문자 대신 동의 신호(`consentv2` granted)를 보내지는 않는다. 본문 마스킹(`data-clarity-mask`)과 고정 메뉴만 표시하는 설정, 프로젝트 ID 검증, 중복 로드 방지, Sentry 설정은 유지했다. 이전에 "거절"을 저장한 브라우저도 이제 수집된다.
