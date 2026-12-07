@@ -11,8 +11,9 @@ import { evaluateRules, ruleMetrics } from "@/lib/rules";
 import { createBriefingSnapshot, readBriefingSnapshots } from "@/lib/briefing-snapshot";
 import { compareBriefingSnapshots } from "@/lib/research/briefing-comparison";
 import { compareBriefingOnWorker } from "@/lib/research/client";
-import { selectNotesForAI } from "@/lib/notes-for-ai";
-import { selectBriefingNews } from "@/lib/news-text";
+import { selectNotesForAI, selectStockNotes } from "@/lib/notes-for-ai";
+import { briefingNewsCoverage, selectBriefingNews } from "@/lib/news-text";
+import { NEWS_POOL_LIMIT } from "@/lib/news-pool";
 
 /** 브리핑 생성 전체 파이프라인 — 수동 버튼(/api/briefing)과 cron(/api/cron/briefing)이 공용 */
 export async function generateBriefing(slot: "morning" | "evening"): Promise<{ row: BriefingRow; isMock: boolean }> {
@@ -31,6 +32,8 @@ export async function generateBriefing(slot: "morning" | "evening"): Promise<{ r
     const fund = await getFundamentalsCached(s.symbol);
     const newsRows = await getNewsCached(s.symbol, s.name);
     const [latest] = await listAnalyses(s.symbol, 1);
+    // 직전 브리핑 이후 → 사전 평가 중요도 → 최신 순, 제목·요약·사전 평가를 함께 전달
+    const news = selectBriefingNews(newsRows, prev?.createdAt ?? null);
 
     stocks.push({
       symbol: s.symbol,
@@ -65,12 +68,10 @@ export async function generateBriefing(slot: "morning" | "evening"): Promise<{ r
             challenges: latest.challenges ?? [],
           }
         : null,
-      // 직전 브리핑 이후 → 사전 평가 중요도 → 최신 순, 제목·요약·사전 평가를 함께 전달
-      news: selectBriefingNews(newsRows, prev?.createdAt ?? null),
-      relatedNotes: notes
-        .filter((n) => n.relatedSymbols.includes(s.symbol))
-        .slice(0, 3)
-        .map((n) => ({ id: n.id, title: n.title, tags: n.tags, content: n.content.slice(0, 250) })),
+      news,
+      newsCoverage: briefingNewsCoverage(newsRows, prev?.createdAt ?? null, news, NEWS_POOL_LIMIT),
+      // 이 종목에 연결된 노트 중 원칙 노트 → 최근 노트 순, 분량 예산 안에서 선택
+      relatedNotes: selectStockNotes(notes, s.symbol),
     });
   }
 

@@ -87,3 +87,42 @@ export function selectBriefingNews(
     )
     .slice(0, limit);
 }
+
+export interface BriefingNewsCoverage {
+  /** 후보(최신 poolLimit건) 중 직전 브리핑 이후 뉴스 수 */
+  newCount: number;
+  /** 후보가 모두 새 뉴스로 차 있어 실제 새 뉴스가 더 있을 수 있음 */
+  moreNewMayExist: boolean;
+  /** 그중 사전 평가가 있는 수 */
+  newEvaluated: number;
+  /** 브리핑에 넘긴 새 뉴스 수 */
+  newIncluded: number;
+}
+
+/**
+ * 브리핑에 넘긴 뉴스가 새 뉴스 중 얼마만큼인지. 뉴스가 몰린 날 AI가 "새 소식이 이것뿐"이라고
+ * 오해하지 않게 함께 넘긴다. 후보는 최신 순 poolLimit건(getNewsCached)이라 그 이상은 세지 않는다.
+ */
+export function briefingNewsCoverage(
+  rows: BriefingNewsSource[],
+  prevBriefingAt: Date | null,
+  picked: BriefingNewsItem[],
+  poolLimit: number,
+): BriefingNewsCoverage {
+  const fresh = rows.filter((n) => n.publishedAt != null && (!prevBriefingAt || n.publishedAt > prevBriefingAt));
+  return {
+    newCount: fresh.length,
+    moreNewMayExist: rows.length >= poolLimit && fresh.length === rows.length,
+    newEvaluated: fresh.filter((n) => n.importance != null && n.sentiment != null).length,
+    newIncluded: picked.filter((n) => n.isNew).length,
+  };
+}
+
+/** 프롬프트용 한 줄 */
+export function formatNewsCoverage(c: BriefingNewsCoverage): string {
+  const total = `${c.newCount}건${c.moreNewMayExist ? " 이상" : ""}`;
+  const omitted = c.newCount - c.newIncluded;
+  return `직전 브리핑 이후 새 뉴스 ${total} 중 ${c.newIncluded}건 전달(사전 평가 ${c.newEvaluated}건).${
+    omitted > 0 || c.moreNewMayExist ? " 나머지 새 뉴스는 전달하지 않았으므로 이 종목의 새 소식이 위 목록뿐이라고 단정하지 마라." : ""
+  }${c.newCount > 0 && c.newEvaluated === 0 ? " 사전 평가가 없어 최신 순으로 골랐다." : ""}`;
+}

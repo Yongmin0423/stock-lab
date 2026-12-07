@@ -1,7 +1,7 @@
 import { llmJson } from "./llm.ts";
 import { buildBriefingOutputSchema, normalizeBriefingOutput, type BriefingResult } from "./briefing-output.ts";
 import type { StockComparison } from "../research/briefing-comparison.ts";
-import type { BriefingNewsItem } from "../news-text.ts";
+import { formatNewsCoverage, type BriefingNewsCoverage, type BriefingNewsItem } from "../news-text.ts";
 import type { MarketBarItem } from "@/lib/market-overview";
 import type { RuleResult } from "@/lib/rules";
 
@@ -37,6 +37,7 @@ export interface BriefingStockInput {
     challenges: string[];
   } | null;
   news: BriefingNewsItem[];
+  newsCoverage?: BriefingNewsCoverage;
   relatedNotes: Array<{ id: number; title: string; tags: string[]; content: string }>;
 }
 
@@ -137,7 +138,7 @@ ${ctx.stocks
 - 룰 평가 상세: ${JSON.stringify(s.ruleResults)}
 - 최근 AI 분석: ${JSON.stringify(s.latestAnalysis)}
 - 관련 투자 노트: ${JSON.stringify(s.relatedNotes)}
-- 최근 뉴스: ${JSON.stringify(s.news)}`,
+- 최근 뉴스: ${JSON.stringify(s.news)}${s.newsCoverage ? `\n- 뉴스 범위: ${formatNewsCoverage(s.newsCoverage)}` : ""}`,
   )
   .join("\n\n")}
 

@@ -75,6 +75,19 @@ export function selectNotesForAI(all: NoteSource[], opts: NoteSelectionOptions):
   return { notes, omittedCount: all.length - notes.length, totalCount: all.length };
 }
 
+/**
+ * 브리핑 종목별 관련 노트: 이 종목에 연결된 노트만, 원칙 노트 → 최근 노트 순으로 분량 예산 안에서 고른다.
+ * (이전: 연결된 노트 중 최근 3개를 250자씩 — 원칙 노트가 최근 노트에 밀려 빠질 수 있었다)
+ */
+export function selectStockNotes(
+  all: NoteSource[],
+  symbol: string,
+  { charBudget = 1_200, perNoteChars = 300 } = {},
+): Array<{ id: number; title: string; tags: string[]; content: string }> {
+  return selectNotesForAI(all.filter((n) => n.relatedSymbols.includes(symbol)), { symbols: [symbol], charBudget, perNoteChars })
+    .notes.map((n) => ({ id: n.id, title: n.title, tags: n.tags, content: `${n.content}${n.truncated ? " …" : ""}` }));
+}
+
 /** `[note-ID] 제목\n본문` 형식의 프롬프트 블록 */
 export function formatNotesForPrompt(notes: NoteForAI[]): string {
   return notes
