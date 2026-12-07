@@ -1,3 +1,15 @@
+### 2026-12-07
+
+- **홈 만료 시세를 저장값으로 먼저 보여 주고 응답 뒤 갱신** — `src/lib/quote-batch.ts`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `src/app/page.tsx`, `src/components/stock-card.tsx`, `tests/home-quotes.test.mjs`, `docs/홈_로딩_개선.md`, `docs/홈_로딩_측정.md`
+  - 원인/이유: `[timing] home` 실측에서 13종목이 모두 만료된 첫 진입은 total 10,683ms였다. 그중 quotes가 8,362ms(78%)였고 `quoteProvider=13`이었다. 외부 시세 API 13회 순차 호출과 DB 저장 13회(왕복 약 143ms)를 응답 안에서 기다린 것이 원인이다. DB 조회 자체는 주원인이 아니었다.
+  - 수정: 홈 관심 종목에 한해, 저장값이 있는 만료 종목은 그 저장값을 바로 보여 준다(출처 `deferred`). 갱신은 `after()`로 응답 뒤에 순차 실행하고, 같은 인스턴스 안의 중복 갱신은 막는다. 저장값이 없는 종목은 기존처럼 응답 안에서 받아 온다. 카드 기준 시각이 오늘이 아니면 날짜를 표시하고, 지연된 종목이 있으면 안내 문구를 띄운다. 순차 실행, 실패 시 낡은 값 규칙, 다른 화면의 갱신 방식은 유지했다.
+  - 검증:
+    - 로컬 운영 빌드에서 같은 조건으로 total 10,683ms → 3,772ms(−64.7%), quotes 8,362ms → 1,258ms, 외부 호출 13 → 0.
+    - `tests/dashboard-production.test.mjs` 통과(재시작 1: 3,836/1,898/1,895ms, 재시작 2: 3,891/1,856/1,826ms).
+    - `tests/home-quotes.test.mjs` 지연 갱신 케이스 통과.
+    - 응답 뒤 갱신 확인: 시세가 만료된 상태에서 첫 요청은 `quoteDeferred=13`, 25초 뒤 요청은 `quoteCache=13`이었고 `[quotes] 응답 뒤 갱신 실패` 로그는 없었다.
+    - 미확인: Vercel 배포 환경의 효과(`after()` 실행 포함)와 함수 리전.
+
 ### 2026-12-05
 
 - **뉴스 요약 수집과 브리핑 뉴스 근거 정리 (브리핑 고도화 1단계)** — `src/lib/news-text.ts`, `src/lib/providers/{finnhub,naver-news,types}.ts`, `src/lib/db/schema.ts`, `src/lib/db/queries/news.ts`, `src/lib/cache.ts`, `src/lib/ai/news-eval.ts`, `src/lib/ai/briefing.ts`, `src/lib/briefing-run.ts`, `tests/news-summary.test.mjs`, `package.json`, `docs/브리핑_고도화_계획.md`
@@ -5,6 +17,7 @@
   - 수정: 요약의 태그·엔티티를 정리해 500자까지 `news.summary`에 저장한다. 제목과 같거나 제목에 포함된 요약은 저장하지 않고, 기존 행은 다시 받을 때 요약을 채운다(`coalesce`). 뉴스 사전 평가는 제목과 요약을 함께 본다. 브리핑에는 뉴스마다 `news-ID`·제목·요약(300자)·사전 평가를 넘기고, 직전 브리핑 이후 → 사전 중요도 → 최신 순으로 8건을 고른다. 프롬프트에 "제목·요약까지만 확인된 내용", "사전 평가는 참고값", "뉴스 근거는 news-ID와 함께"를 추가했다. 화면 표시·분석 기능의 뉴스 입력·노트 선택은 바꾸지 않았다. 계획서를 사실→원칙→판단→검증 설계로 개정했다.
   - DB 변경(배포 전에 실행 필요. 실행하지 않고 배포하면 `news` 전체 조회가 실패한다): `ALTER TABLE news ADD COLUMN IF NOT EXISTS summary text;`
   - 검증: `tests/news-summary.test.mjs` 추가(태그·엔티티 정리, 길이 제한, 제목과 같은 요약 제외, 브리핑 뉴스 정렬·사전 평가 분리·요약 축약, 공급자→저장→평가→브리핑 연결). `test:briefing`, 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 운영 DB 컬럼 추가, 배포 후 요약 저장, 실제 브리핑 품질·생성 시간은 미확인.
+
 
 ### 2026-12-04
 
@@ -18,6 +31,16 @@
   - 검증: `tests/briefing-output.test.mjs` 추가(전송 스키마의 키·필수·enum과 구조화 출력 변환 후 유지, 정상 변환·순서, 이전 형식·접두어 없는 심볼 처리, 누락·중복·미등록·주목 종목 초과의 거부와 오류 내용, 오류에 본문 미포함). `test:briefing`, 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. 실제 API가 심볼 키 객체 스키마(종목 수만큼 필수 속성)를 받는지와 운영 cron 재실행 결과는 미확인.
 
 ### 2026-12-02
+
+- **홈 관심 종목 시세 N+1 조회 제거와 KIS 토큰 메모리 재사용** — `src/lib/quote-batch.ts`, `src/lib/token-memo.ts`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `src/lib/providers/kis.ts`, `src/lib/market-overview.ts`, `tests/home-quotes.test.mjs`
+  - 원인/이유: 코드 분석상 홈 본문은 관심 종목마다 저장 시세 조회(DB) → 만료 시 KIS 토큰 조회(DB) → 외부 시세 → 저장(DB)을 순차로 반복한다. 시세 TTL이 2분이라 대부분의 방문에서 이 경로를 탄다. DB(Sydney)와 함수 리전 사이 왕복이 종목 수만큼 곱해지는 것이 지연의 큰 부분으로 추정한다(실측 전). 환율 요청에는 제한 시간이 없어 응답이 늦으면 본문 전체가 기다릴 수 있었다(규칙 위반).
+  - 수정: 관심 종목의 저장 시세를 `inArray` 한 번으로 읽는다(`getQuotesCached`). 신선도 판정·실패 시 낡은 저장값·모의 데이터 미저장 규칙은 그대로이고, 외부 호출과 저장은 종목 순서대로 순차 실행을 유지했다(KIS 초당 제한, DB 동시 쿼리 회피). KIS 토큰은 함수 인스턴스 메모리에 보관해 유효한 동안 DB를 다시 읽지 않고, 동시 요청은 한 번만 로드하며, 실패는 기억하지 않는다. 인스턴스 간 공유·재발급 제한 대응은 기존처럼 DB에 둔다. 환율 요청에 5초 제한 시간과 HTTP 상태 확인을 추가했다. 시장 바 분리·만료 시세 요청 밖 갱신·리전은 이번에 바꾸지 않았다.
+  - 검증: `tests/home-quotes.test.mjs` 추가(종목 4개에 저장 시세 조회 1회, 신선 종목 외부 호출 생략, 외부 호출 동시 1개, 실패 시 낡은 값·없음 처리와 순서, 모의 미저장, 토큰 동시 요청 1회 로드·유효 기간 재사용·만료 10분 전 재로드·실패 미기억). 기존 단위 테스트, `seo-routes`, 변경 파일 린트, 타입 검사, `pnpm build` 통과. `operator-routes`는 200초 안에 끝나지 않았다. 이번 변경 전 코드에서도 120초 넘게 끝나지 않았으므로 기존 문제로 추정한다(원인 미확인). `tests/dashboard-production.test.mjs`(운영 DB 사용)와 개선 전후 실측은 아직 실행하지 않았다.
+
+- **홈 로딩 측정 도구 추가** — `scripts/measure-home.mjs`, `src/lib/timing.ts`, `src/app/page.tsx`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `docs/홈_로딩_측정.md`, `tests/measure-home.test.mjs`
+  - 원인/이유: 홈 첫 진입이 느리다는 체감은 있으나 현재 수치와 단계별 원인이 없었다. 이전 개선(2026-10)은 원인을 측정하지 않은 채 여러 변경을 묶어 적용했다가 무한 로딩 재현으로 되돌렸다.
+  - 수정: 바깥에서 홈을 반복 요청해 헤더 도착·본문 완성(`Watchlist` 표식)·완료 시각의 중앙값·p90을 재고 기록 표에 한 줄을 추가하는 스크립트를 만들었다. 홈 본문 렌더링마다 단계별 소요 시간과 시세 출처(저장값/외부 API/실패 후 저장값/없음) 개수를 `[timing] home` 한 줄 로그로 남긴다. 이를 위해 `getQuoteCached`·`getWatchlistWithQuotes`에 선택적 출처 콜백을 추가했다. 조회 순서·순차 실행·캐시·Suspense 구조는 바꾸지 않았다. 측정 방법, 기록 표, 코드 분석으로 정리한 개선 후보를 `docs/홈_로딩_측정.md`에 정리했다.
+  - 검증: `tests/measure-home.test.mjs`(가짜 스트리밍 서버로 청크 경계 표식·셸만 온 응답 실패 처리·시간 초과·백분위·기록 행 형식·타이밍 로그 형식), CLI를 가짜 서버에 실행해 기록 파일 추가 확인, 기존 단위 테스트, 변경 파일 린트, 타입 검사, `pnpm build` 통과. `tests/dashboard-production.test.mjs`(운영 DB 사용)와 실제 홈 측정은 아직 실행하지 않았다.
 
 - **/stocks 요청마다 실행되던 미국 시드 확인 쿼리 제거** — `src/lib/db/queries/master.ts`, `src/lib/seed-once.ts`, `tests/seed-once.test.mjs`
   - 원인/이유: Sentry에 `Failed query: select count(*)::int from "stocks_master" where "stocks_master"."market" = $1` / `canceling statement due to statement timeout`(`StocksContent` → `listMaster` → `seedUsIfEmpty`)가 기록됐다. 1회성 시드 확인이 `"use cache"` 밖에서 /stocks 요청마다 실행되고, `market` 컬럼에 인덱스가 없어 전체 스캔 `count(*)`였다. 수천 행 수준의 스캔이 timeout까지 간 직접 원인은 DB 부하(동시 cron 등)로 추정한다(DB 지표 미확인). 같은 스택의 다른 이벤트도 같은 건으로 추정한다. 이 프로젝트 폴더에서 4일째 떠 있는 로컬 `next-server`(포트 3220)도 `.env.local`로 운영 DB·Sentry에 연결되므로, 이벤트가 Vercel과 로컬 중 어디서 났는지는 미확인.

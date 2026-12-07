@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { asc, eq } from "drizzle-orm";
-import { getQuoteCached } from "@/lib/cache";
+import { getQuotesCached, type QuoteSource } from "@/lib/cache";
 import { getDb, hasDb } from "@/lib/db";
 import { stocks } from "@/lib/db/schema";
 import type { Market, Quote } from "@/lib/providers/types";
@@ -10,19 +10,23 @@ export async function getWatchlist() {
   return db.select().from(stocks).orderBy(asc(stocks.addedAt));
 }
 
-/** 대시보드용: watchlist + 각 종목 시세 (캐시 경유, KIS 초당 제한 대비 순차 호출) */
+/**
+ * 대시보드용: watchlist + 각 종목 시세 (저장 시세는 한 번에 조회, 외부 호출은 KIS 초당 제한 대비 순차)
+ * 만료된 저장 시세는 기준 시각과 함께 먼저 보여 주고, 외부 갱신은 응답 뒤에 한다.
+ */
 export async function getWatchlistWithQuotes(
   onFailure?: (failure: { name: string; message: string; usingCache: boolean }) => void,
+  onSource?: (source: QuoteSource) => void,
 ): Promise<Quote[]> {
   const list = await getWatchlist();
-  const quotes: Quote[] = [];
-  for (const s of list) {
-    const q = await getQuoteCached(s.symbol, s.name, false, (message, usingCache) =>
-      onFailure?.({ name: s.name, message, usingCache }),
-    );
-    if (q) quotes.push(q);
-  }
-  return quotes;
+  return getQuotesCached(
+    list,
+    {
+      onFailure: ({ name, message, usingCache }) => onFailure?.({ name, message, usingCache }),
+      onSource,
+    },
+    { deferStaleRefresh: true },
+  );
 }
 
 /**

@@ -46,7 +46,11 @@ export async function getMarketBar(): Promise<MarketBarItem[]> {
 
   // 원달러 환율 (키 불필요, Next fetch 캐시 1시간)
   try {
-    const res = await fetch("https://open.er-api.com/v6/latest/USD", { next: { revalidate: 3600 } });
+    const res = await fetch("https://open.er-api.com/v6/latest/USD", {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(5_000), // 제한 시간이 없어 응답이 늦으면 홈 본문 전체가 기다렸다
+    });
+    if (!res.ok) throw new Error(`환율 HTTP ${res.status}`);
     const d = await res.json();
     const krw = d?.rates?.KRW;
     if (krw) {
