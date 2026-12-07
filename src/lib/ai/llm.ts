@@ -68,19 +68,56 @@ const UNSUPPORTED_SCHEMA_KEYS = new Set(["minimum", "maximum", "exclusiveMinimum
 /**
  * 구조화 출력(output_config.format)용 JSON 스키마로 변환한다.
  * - 모든 object에 additionalProperties: false (필수)
- * - 지원하지 않는 수치·길이·배열 제약은 제거한다. 이 제약들은 호출부의 Zod 스키마가 다시 검증한다.
+ * - 지원하지 않는 수치·길이·배열 제약은 스키마 키로는 보낼 수 없지만, 모델이 범위를 모르게 되면 안 된다.
+ *   (2026-12: 1~5 범위가 지워져 발굴 fit_score가 5를 넘은 사고)
+ *   - 좁은 정수 범위(minimum~maximum, 최대 MAX_INT_ENUM개)는 enum으로 바꿔 문법 수준에서 강제한다.
+ *   - 나머지 제약은 description에 글로 남긴다.
+ *   어느 경우든 호출부의 Zod 스키마가 다시 검증한다.
  */
+const MAX_INT_ENUM = 20;
+
+function describeConstraints(src: Record<string, unknown>): string[] {
+  const has = (k: string) => typeof src[k] === "number";
+  const notes: string[] = [];
+  if (has("minimum") && has("maximum")) notes.push(`${src.minimum} 이상 ${src.maximum} 이하`);
+  else if (has("minimum")) notes.push(`${src.minimum} 이상`);
+  else if (has("maximum")) notes.push(`${src.maximum} 이하`);
+  if (has("exclusiveMinimum")) notes.push(`${src.exclusiveMinimum} 초과`);
+  if (has("exclusiveMaximum")) notes.push(`${src.exclusiveMaximum} 미만`);
+  if (has("multipleOf")) notes.push(`${src.multipleOf}의 배수`);
+  if (has("minLength")) notes.push(`최소 ${src.minLength}자`);
+  if (has("maxLength")) notes.push(`최대 ${src.maxLength}자`);
+  if (has("minItems")) notes.push(`최소 ${src.minItems}개`);
+  if (has("maxItems")) notes.push(`최대 ${src.maxItems}개`);
+  if (src.uniqueItems === true) notes.push("항목 중복 없음");
+  return notes;
+}
+
 export function toStructuredOutputSchema(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(toStructuredOutputSchema);
   if (!node || typeof node !== "object") return node;
+  const src = node as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of Object.entries(src)) {
     if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
     out[key] = key === "properties" && value && typeof value === "object"
       ? Object.fromEntries(Object.entries(value).map(([name, child]) => [name, toStructuredOutputSchema(child)]))
       : toStructuredOutputSchema(value);
   }
   if (out.type === "object") out.additionalProperties = false;
+
+  const { minimum: min, maximum: max } = src;
+  const intRange =
+    out.type === "integer" && out.enum === undefined &&
+    Number.isInteger(min) && Number.isInteger(max) && src.multipleOf === undefined &&
+    src.exclusiveMinimum === undefined && src.exclusiveMaximum === undefined &&
+    (max as number) >= (min as number) && (max as number) - (min as number) < MAX_INT_ENUM;
+  if (intRange) {
+    out.enum = Array.from({ length: (max as number) - (min as number) + 1 }, (_, i) => (min as number) + i);
+  } else {
+    const notes = describeConstraints(src);
+    if (notes.length) out.description = [out.description, `제약: ${notes.join(", ")}`].filter(Boolean).join(" ");
+  }
   return out;
 }
 
