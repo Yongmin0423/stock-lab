@@ -1,5 +1,10 @@
 ### 2026-12-07
 
+- **Clarity 방문 분석 동의 절차 제거** — `src/lib/clarity.ts`, `src/components/clarity-analytics.tsx`, `tests/clarity.test.mjs`, `README.md`
+  - 원인/이유: 하단 동의 안내에서 "허용"을 누른 방문만 Clarity를 불러와서, 대부분의 방문이 수집되지 않았다(사용자 보고).
+  - 수정: 동의 안내·설정 버튼·localStorage 선택 저장을 없애고, 방문 시 바로 Clarity 스크립트를 불러온다. 방문자 대신 동의 신호(`consentv2` granted)를 보내지는 않는다. 본문 마스킹(`data-clarity-mask`)과 고정 메뉴만 표시하는 설정, 프로젝트 ID 검증, 중복 로드 방지, Sentry 설정은 유지했다. 이전에 "거절"을 저장한 브라우저도 이제 수집된다.
+  - 검증: `tests/clarity.test.mjs`를 새 동작 기준으로 다시 작성했다(동의 없이 1회 로드, 동의 신호 미전송, 반복 호출 시 중복 없음, 기존 스크립트 재사용, 잘못된 ID 거부). 타입 검사, 변경 파일 린트, `pnpm build` 통과. 로컬 운영 빌드 홈에서 동의 안내 없이 Clarity 태그·SDK가 로드되고 `j.clarity.ms/collect` 요청이 나가는 것을 확인했다. 운영 배포 후 Clarity 대시보드의 수집량 증가는 미확인.
+
 - **홈 만료 시세를 저장값으로 먼저 보여 주고 응답 뒤 갱신** — `src/lib/quote-batch.ts`, `src/lib/cache.ts`, `src/lib/db/queries/stocks.ts`, `src/app/page.tsx`, `src/components/stock-card.tsx`, `tests/home-quotes.test.mjs`, `docs/홈_로딩_개선.md`, `docs/홈_로딩_측정.md`
   - 원인/이유: `[timing] home` 실측에서 13종목이 모두 만료된 첫 진입은 total 10,683ms였다. 그중 quotes가 8,362ms(78%)였고 `quoteProvider=13`이었다. 외부 시세 API 13회 순차 호출과 DB 저장 13회(왕복 약 143ms)를 응답 안에서 기다린 것이 원인이다. DB 조회 자체는 주원인이 아니었다.
   - 수정: 홈 관심 종목에 한해, 저장값이 있는 만료 종목은 그 저장값을 바로 보여 준다(출처 `deferred`). 갱신은 `after()`로 응답 뒤에 순차 실행하고, 같은 인스턴스 안의 중복 갱신은 막는다. 저장값이 없는 종목은 기존처럼 응답 안에서 받아 온다. 카드 기준 시각이 오늘이 아니면 날짜를 표시하고, 지연된 종목이 있으면 안내 문구를 띄운다. 순차 실행, 실패 시 낡은 값 규칙, 다른 화면의 갱신 방식은 유지했다.

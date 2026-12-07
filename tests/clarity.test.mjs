@@ -5,18 +5,13 @@ import ts from "typescript";
 
 const source = readFileSync(new URL("../src/lib/clarity.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-const stored = new Map();
-function setup(projectId) {
-  const scripts = new Map();
-  const window = Object.assign(new EventTarget(), {
-    localStorage: {
-      getItem: (key) => stored.get(key) ?? null,
-      setItem: (key, value) => stored.set(key, value),
-    },
-  });
+
+function setup(projectId, existing = []) {
+  const scripts = new Map(existing.map((id) => [id, { id }]));
+  const window = {};
   const exports = {};
   runInNewContext(outputText, {
-    exports, window, Event,
+    exports, window,
     process: { env: { NODE_ENV: "production", NEXT_PUBLIC_CLARITY_PROJECT_ID: projectId } },
     document: {
       getElementById: (id) => scripts.get(id),
@@ -26,47 +21,29 @@ function setup(projectId) {
   });
   return { api: exports, window, scripts };
 }
+
+// 동의 없이 바로 로드한다.
 const { api, window, scripts } = setup();
-assert.equal(api.readClarityConsent(), null);
-api.syncClarityConsent(null);
-api.syncClarityConsent("denied");
-assert.equal(scripts.size, 0, "No Clarity request before consent or after rejection");
-assert.equal(window.clarity, undefined);
-let notifications = 0;
-const unsubscribe = api.subscribeClarityConsent(() => notifications++);
-api.saveClarityConsent("granted");
-assert.equal(api.readClarityConsent(), "granted");
-assert.equal(notifications, 1);
-api.syncClarityConsent(api.readClarityConsent());
-assert.equal(scripts.size, 1);
+api.startClarity();
+assert.equal(scripts.size, 1, "Clarity must load without a consent step");
 assert.equal(scripts.get("clarity-analytics").src, "https://www.clarity.ms/tag/z45hin4a0v");
 assert.equal(scripts.get("clarity-analytics").async, true);
 const calls = JSON.parse(JSON.stringify(window.clarity.q));
-assert.deepEqual(calls[0], ["consentv2", { ad_Storage: "denied", analytics_Storage: "granted" }]);
-api.syncClarityConsent("granted");
-assert.equal(window.clarity.q.length, 2, "Repeated initialization must not duplicate tracking");
-window.clarity = Object.assign((...args) => calls.push(args), { v: "test" });
-api.saveClarityConsent("denied");
-api.syncClarityConsent(api.readClarityConsent());
-assert.deepEqual(JSON.parse(JSON.stringify(calls.slice(-2))), [
-  ["consentv2", { ad_Storage: "denied", analytics_Storage: "denied" }], ["stop"],
-]);
-api.syncClarityConsent("granted");
-assert.equal(scripts.size, 1, "Re-enabling must reuse the script");
-assert.deepEqual(calls.at(-3), ["start"]);
-assert.equal(setup().api.readClarityConsent(), "denied", "A new page must restore the saved choice");
-window.dispatchEvent(Object.assign(new Event("storage"), { key: api.CLARITY_CONSENT_KEY }));
-assert.equal(notifications, 3);
-window.dispatchEvent(Object.assign(new Event("storage"), { key: "unrelated" }));
-assert.equal(notifications, 3);
-unsubscribe();
-api.saveClarityConsent("granted");
-assert.equal(notifications, 3);
-window.localStorage.getItem = () => { throw new Error("storage blocked"); };
-window.localStorage.setItem = () => { throw new Error("storage blocked"); };
-api.saveClarityConsent("denied");
-assert.equal(api.readClarityConsent(), "denied", "Storage restrictions must not discard the current choice");
+assert.deepEqual(calls, [["set", "environment", "production"]]);
+assert.ok(!calls.some(([name]) => name === "consentv2"), "No consent signal is sent on the visitor's behalf");
+
+// 여러 번 불러도 스크립트·호출이 늘지 않는다.
+api.startClarity();
+assert.equal(scripts.size, 1);
+assert.equal(window.clarity.q.length, 1, "Repeated start must not duplicate tracking");
+
+// 이미 스크립트가 있으면 다시 넣지 않는다.
+const reused = setup(undefined, ["clarity-analytics"]);
+reused.api.startClarity();
+assert.equal(reused.scripts.get("clarity-analytics").src, undefined);
+
+// 잘못된 프로젝트 ID는 스크립트를 넣지 않는다.
 const invalid = setup("</script><script>alert(1)</script>");
-invalid.api.syncClarityConsent("granted");
+invalid.api.startClarity();
 assert.equal(invalid.scripts.size, 0);
-console.log("Clarity consent, restore, revoke and restart checks passed");
+console.log("Clarity loads without consent, once, and rejects invalid project IDs");

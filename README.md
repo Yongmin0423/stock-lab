@@ -72,9 +72,9 @@ DB 설정과 한국 종목 데이터 적재는 [서비스 연결 가이드](docs
 ### Clarity 방문 분석
 
 - `z45hin4a0v` 프로젝트에 연결합니다. 공개 프로젝트 ID는 `NEXT_PUBLIC_CLARITY_PROJECT_ID`로 변경할 수 있으며 비밀 토큰은 필요하지 않습니다.
-- 공통 하단의 동의 안내에서 허용한 경우에만 로드합니다. `environment` 태그로 development/production을 구분합니다.
+- 동의 안내 없이 모든 페이지에서 바로 로드합니다. `environment` 태그로 development/production을 구분합니다.
 - 화면 텍스트는 기본 마스킹하고 로고·고정 메뉴만 표시합니다. 입력값·노트·질문을 포함한 본문은 가립니다. 마스킹은 URL을 가리지 않으므로 주소/검색어에는 민감정보를 넣지 않습니다.
-- 선택 전·거절 상태에서는 Clarity를 로드하지 않습니다. 허용한 경우 Consent V2의 분석 쿠키만 granted로 전달하고 광고 쿠키는 denied로 유지합니다. 선택은 브라우저 localStorage에 저장하며, 하단의 ‘Clarity 방문 분석 설정’에서 바꿀 수 있습니다. 철회하면 쿠키 동의를 취소하고 수집을 중단합니다. Sentry 설정은 별도로 유지됩니다.
+- Consent API(`consentv2`) 신호는 보내지 않습니다. 쿠키 사용 여부는 Clarity 기본 동작을 따르며, Microsoft 정책상 EEA·영국·스위스 방문자는 동의 신호가 없으면 쿠키 없이 수집됩니다(추정, Clarity 문서 기준). Sentry 설정은 별도로 유지됩니다.
 - Clarity의 레코딩/대시보드에서 테스트 기록을 확인합니다. 처음 데이터가 표시되기까지 최대 2시간이 걸릴 수 있습니다.
 
 ### Sentry 오류 수집
